@@ -203,6 +203,16 @@ code {
   background: #ff3b30;
 }
 
+.sync-pill.loading .status-dot {
+  background: #636366;
+  animation: pulse-dot 1.1s ease-in-out infinite;
+}
+
+@keyframes pulse-dot {
+  0%, 100% { opacity: 1; }
+  50%       { opacity: 0.3; }
+}
+
 .select-control {
   height: 34px;
   padding: 0 11px;

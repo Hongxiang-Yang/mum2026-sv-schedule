@@ -301,7 +301,27 @@
     const apiUrl = getApiUrl();
     const fallbackUrl = CFG.FALLBACK_JSON_URL || "./data/schedule.json";
 
-    let loaded = null;
+    // ── Phase 1: render instantly from local snapshot ──────────────────────
+    // Always load the local JSON first so the page appears immediately,
+    // then silently refresh from Apps Script in the background (SWR pattern).
+    if (!state.data || manual) {
+      try {
+        const res = await fetch(`${fallbackUrl}?_t=${Date.now()}`, { cache: "no-store" });
+        if (res.ok) {
+          const json = await res.json();
+          if (json && Array.isArray(json.slots)) {
+            // If no live API, apply local draft edits; otherwise show clean slate
+            state.data = apiUrl ? json : applyLocalDraftIfNoApi(json);
+            state.sourceMode = apiUrl ? "loading" : "draft";
+            state.lastSyncedAt = new Date();
+            populateVolunteerSelects();
+            renderAll();
+          }
+        }
+      } catch (_) { /* ignore – will try live below */ }
+    }
+
+    // ── Phase 2: background refresh from Google Sheets ─────────────────────
     if (apiUrl) {
       try {
         const sep = apiUrl.includes("?") ? "&" : "?";
@@ -309,35 +329,21 @@
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const json = await res.json();
         if (json && Array.isArray(json.slots)) {
-          loaded = json;
+          state.data = json;
           state.sourceMode = "live";
+          state.lastSyncedAt = new Date();
+          populateVolunteerSelects();
+          renderAll();
         }
       } catch (err) {
-        console.warn("Live Apps Script fetch failed, using local fallback:", err);
-        state.sourceMode = "error";
-      }
-    }
-
-    if (!loaded) {
-      try {
-        const res = await fetch(`${fallbackUrl}?_t=${Date.now()}`, { cache: "no-store" });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        loaded = applyLocalDraftIfNoApi(await res.json());
-        if (!apiUrl) state.sourceMode = "draft";
-      } catch (err) {
-        console.error("Failed to load fallback schedule.json:", err);
+        console.warn("Live Apps Script fetch failed, keeping local snapshot:", err);
+        if (state.sourceMode === "loading") state.sourceMode = "error";
+        renderSyncStatus();
       }
     }
 
     if (manual && refreshIcon) {
       setTimeout(() => refreshIcon.classList.remove("spin"), 350);
-    }
-
-    if (loaded) {
-      state.data = loaded;
-      state.lastSyncedAt = new Date();
-      populateVolunteerSelects();
-      renderAll();
     }
   }
 
@@ -524,13 +530,16 @@
     const label = document.getElementById("sync-label");
     const footer = document.getElementById("last-updated-footer");
 
-    pill.classList.remove("live", "error");
+    pill.classList.remove("live", "error", "loading");
     if (state.sourceMode === "live") {
       pill.classList.add("live");
       label.textContent = "Live · Google Sheets";
     } else if (state.sourceMode === "error") {
       pill.classList.add("error");
       label.textContent = "Sync Error · Draft";
+    } else if (state.sourceMode === "loading") {
+      pill.classList.add("loading");
+      label.textContent = "Connecting…";
     } else {
       label.textContent = "Local Draft";
     }
