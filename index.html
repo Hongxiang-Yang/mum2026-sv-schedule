@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MUM 2026 · Student Volunteers Schedule</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="brand">
+        <div class="brand-badge" aria-hidden="true">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
+            <line x1="16" y1="2" x2="16" y2="6"></line>
+            <line x1="8" y1="2" x2="8" y2="6"></line>
+            <line x1="3" y1="10" x2="21" y2="10"></line>
+            <path d="M9 16l2 2 4-4"></path>
+          </svg>
+        </div>
+        <h1 id="conf-title">MUM 2026 · Student Volunteers Schedule</h1>
+      </div>
+
+      <div class="topbar-actions">
+        <div class="sync-pill" id="sync-status-pill" title="Data sync status">
+          <span class="status-dot" id="sync-dot"></span>
+          <span id="sync-label">Local Draft</span>
+        </div>
+
+        <label class="sr-only" for="quick-sv-select">Jump to volunteer shifts</label>
+        <select id="quick-sv-select" class="select-control" aria-label="Jump to volunteer shifts">
+          <option value="">All Volunteers (11)</option>
+        </select>
+
+        <button id="refresh-btn" class="icon-btn" type="button" title="Refresh schedule" aria-label="Refresh schedule">
+          <svg id="refresh-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="23 4 23 10 17 10"></polyline>
+            <polyline points="1 20 1 14 7 14"></polyline>
+            <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
+          </svg>
+          <span class="btn-text-desktop">Refresh</span>
+        </button>
+
+        <button id="theme-toggle" class="icon-btn" type="button" title="Toggle dark or light theme" aria-label="Toggle dark or light theme">
+          <svg id="theme-icon-moon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+          </svg>
+          <svg id="theme-icon-sun" class="hidden" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="5"></circle>
+            <line x1="12" y1="1" x2="12" y2="3"></line>
+            <line x1="12" y1="21" x2="12" y2="23"></line>
+            <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
+            <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
+            <line x1="1" y1="12" x2="3" y2="12"></line>
+            <line x1="21" y1="12" x2="23" y2="12"></line>
+            <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
+            <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container main-content">
+    <!-- Primary Horizontal Menu: 4 Conference Dates + My Shifts & Hours -->
+    <nav class="primary-nav card" role="tablist" aria-label="Schedule dates and views">
+      <div class="date-tabs" id="day-filter-pills">
+        <button class="nav-tab active" role="tab" aria-selected="true" data-day-tab="2026-12-01">Tue, Dec 1</button>
+        <button class="nav-tab" role="tab" aria-selected="false" data-day-tab="2026-12-02">Wed, Dec 2</button>
+        <button class="nav-tab" role="tab" aria-selected="false" data-day-tab="2026-12-03">Thu, Dec 3</button>
+        <button class="nav-tab" role="tab" aria-selected="false" data-day-tab="2026-12-04">Fri, Dec 4</button>
+        <button class="nav-tab nav-tab-subtle" role="tab" aria-selected="false" data-day-tab="all">All Days</button>
+      </div>
+
+      <div class="view-tabs">
+        <button class="nav-tab" role="tab" aria-selected="false" data-view-tab="my-shifts">My Shifts</button>
+        <button class="nav-tab" role="tab" aria-selected="false" data-view-tab="fairness">
+          <span>Hours</span>
+          <span id="audit-badge" class="badge-pill hidden">0</span>
+        </button>
+      </div>
+    </nav>
+
+    <!-- VIEW 1: VOLUNTEER TOKEN POOL + DAILY SCHEDULE -->
+    <section id="tab-schedule" class="tab-panel active" role="tabpanel">
+      <div id="pool-sentinel" class="pool-sentinel" aria-hidden="true"></div>
+      <!-- Top Volunteer Name Badge Pool (Sticky & Drag Only) -->
+      <section class="card pool-card is-pinned" id="pool-drop-zone" aria-labelledby="pool-heading">
+        <div class="pool-head">
+          <div>
+            <h2 id="pool-heading">Volunteer Name Pool</h2>
+            <p id="pool-hint" class="muted">
+              Drag your name badge from here into any open task slot below. Everyone starts with <strong>9</strong> equal shift badges.
+            </p>
+          </div>
+          <button id="pin-pool-btn" class="btn btn-secondary btn-sm pin-btn active" type="button" aria-pressed="true" title="Keep pool pinned while scrolling">
+            Pinned
+          </button>
+        </div>
+
+        <div id="volunteer-token-pool" class="token-pool-grid">
+          <!-- 11 draggable name badges rendered dynamically -->
+        </div>
+      </section>
+
+      <div class="schedule-toolbar">
+        <div id="schedule-active-heading" class="schedule-heading">Tuesday, Dec 1</div>
+        <div class="search-wrap">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          <input id="schedule-search" type="search" placeholder="Search name or session..." aria-label="Search volunteer name or session" />
+        </div>
+      </div>
+
+      <div id="schedule-days-container" class="schedule-days-container">
+        <!-- Populated dynamically -->
+      </div>
+
+      <section class="card notes-card" aria-labelledby="notes-heading">
+        <h2 id="notes-heading">Notes</h2>
+        <ul id="operational-notes-list" class="notes-list"></ul>
+      </section>
+    </section>
+
+    <!-- VIEW 2: MY SHIFTS -->
+    <section id="tab-my-shifts" class="tab-panel" role="tabpanel">
+      <div class="card sv-picker-card">
+        <div class="sv-picker-head">
+          <div>
+            <h2 id="my-shifts-title">Choose Your Name</h2>
+            <p id="my-shifts-subtitle" class="muted">Select your name to view your assigned shifts and download a calendar file (.ics).</p>
+          </div>
+          <div class="sv-picker-actions">
+            <button id="export-ics-btn" class="btn btn-primary" type="button" disabled>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              <span>Download .ics</span>
+            </button>
+          </div>
+        </div>
+        <div id="sv-chip-selector" class="sv-chip-selector"></div>
+      </div>
+
+      <div id="my-shifts-content" class="my-shifts-content"></div>
+    </section>
+
+    <!-- VIEW 3: HOURS SUMMARY -->
+    <section id="tab-fairness" class="tab-panel" role="tabpanel">
+      <div id="audit-alerts-box" class="card audit-alerts hidden"></div>
+
+      <div class="card table-card">
+        <div class="card-head-row">
+          <div>
+            <h2>Volunteer Hours Summary</h2>
+            <p class="muted">Live shift count, remaining badges, and hours across all 11 student volunteers.</p>
+          </div>
+        </div>
+        <div class="table-scroll">
+          <table class="fairness-table" id="fairness-table">
+            <thead>
+              <tr>
+                <th>Volunteer</th>
+                <th>Shifts Placed</th>
+                <th>Remaining</th>
+                <th>Total Hours</th>
+                <th>Tue</th>
+                <th>Wed</th>
+                <th>Thu</th>
+                <th>Fri</th>
+              </tr>
+            </thead>
+            <tbody id="fairness-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- VIEW 4: ORGANIZER ADMIN (Hongxiang & Lucas Only) -->
+    <section id="tab-admin" class="tab-panel" role="tabpanel">
+      <!-- Locked Gate -->
+      <div id="admin-lock-card" class="card admin-lock-card">
+        <div class="admin-lock-icon" aria-hidden="true">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+            <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+          </svg>
+        </div>
+        <h2>Organizer Admin · Hongxiang &amp; Lucas</h2>
+        <p class="muted">Enter the organizer passcode to edit required volunteer counts, task names, and Google Sheets sync.</p>
+        <form id="admin-unlock-form" class="admin-unlock-form">
+          <input id="admin-passcode-input" type="password" placeholder="Enter passcode" autocomplete="current-password" aria-label="Organizer passcode" required />
+          <button type="submit" class="btn btn-primary">Unlock</button>
+        </form>
+        <p id="admin-lock-error" class="form-feedback" aria-live="polite"></p>
+      </div>
+
+      <!-- Unlocked Console -->
+      <div id="admin-console" class="admin-console hidden">
+        <div class="card admin-header-card">
+          <div>
+            <h2>Organizer Admin Console</h2>
+            <p class="muted">Changes made here update all required headcounts, task column names, and badge quotas.</p>
+          </div>
+          <div class="admin-header-actions">
+            <button id="admin-back-btn" type="button" class="btn btn-secondary">Back to Schedule</button>
+            <button id="admin-lock-btn" type="button" class="btn btn-ghost">Lock Admin</button>
+          </div>
+        </div>
+
+        <!-- Section 1: Slot Headcounts & Task Names Editor -->
+        <div class="card table-card">
+          <div class="card-head-row">
+            <div>
+              <h3>Slot Headcounts &amp; Task Names</h3>
+              <p class="muted" id="admin-quota-summary">--</p>
+            </div>
+            <div class="admin-header-actions">
+              <button id="admin-save-capacities-btn" type="button" class="btn btn-primary">Save Headcounts</button>
+            </div>
+          </div>
+
+          <div class="table-scroll">
+            <table class="admin-cap-table">
+              <thead>
+                <tr>
+                  <th>Day &amp; Time</th>
+                  <th>Program</th>
+                  <th>Task / Room Name</th>
+                  <th>Req</th>
+                </tr>
+              </thead>
+              <tbody id="admin-cap-tbody"></tbody>
+            </table>
+          </div>
+          <p id="admin-cap-feedback" class="form-feedback" aria-live="polite" style="margin-top:10px;"></p>
+        </div>
+
+        <!-- Section 2: Google Sheets Sync & Personal Links -->
+        <div class="setup-grid">
+          <div class="card setup-card">
+            <h3>Google Sheets Live Sync</h3>
+            <p class="muted">
+              Connect your Google Apps Script endpoint so all drag-and-drop assignments and headcount edits sync directly to Google Sheets.
+            </p>
+
+            <form id="sync-config-form" class="sync-form">
+              <div class="form-field">
+                <label for="input-apps-script">Google Apps Script Web App URL (ends with <code>/exec</code>)</label>
+                <input id="input-apps-script" type="url" placeholder="https://script.google.com/macros/s/.../exec" />
+              </div>
+              <div class="form-field">
+                <label for="input-sheet-url">Google Sheet Edit URL</label>
+                <input id="input-sheet-url" type="url" placeholder="https://docs.google.com/spreadsheets/d/.../edit" />
+              </div>
+              <div class="form-actions">
+                <button type="submit" class="btn btn-primary">Save &amp; Test Live Sync</button>
+                <button type="button" id="open-sheet-btn" class="btn btn-secondary">Open Google Sheet</button>
+                <button type="button" id="copy-sync-url-btn" class="btn btn-secondary">Copy Link with ?api=</button>
+                <button type="button" id="reset-sync-btn" class="btn btn-ghost">Reset URL</button>
+              </div>
+              <p id="sync-test-feedback" class="form-feedback" aria-live="polite"></p>
+            </form>
+
+            <div class="setup-steps-box">
+              <h4>Setup Checklist</h4>
+              <ol>
+                <li>Upload <code>MUM2026_SV_Schedule.xlsx</code> to Google Drive &rarr; Open with Google Sheets &rarr; <strong>File &rarr; Save as Google Sheets</strong>.</li>
+                <li>Open <strong>Extensions &rarr; Apps Script</strong> and paste <code>google-apps-script/Code.gs</code>.</li>
+                <li>Click <strong>Deploy &rarr; New deployment &rarr; Web app</strong> (<em>Execute as: Me</em>, <em>Who has access: Anyone</em>).</li>
+                <li>Paste the <code>/exec</code> URL into <code>config.js</code> before pushing to GitHub Pages.</li>
+              </ol>
+            </div>
+          </div>
+
+          <div class="card setup-card">
+            <h3>Volunteer Personal Links</h3>
+            <p class="muted">Direct links opening each volunteer's schedule directly.</p>
+            <div id="share-links-list" class="share-links-list"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <footer class="footer container">
+    <span>MUM 2026 · Student Volunteers Schedule</span>
+    <div class="footer-right">
+      <span id="last-updated-footer">Last synced: --</span>
+      <button id="open-admin-btn" class="footer-admin-btn" type="button" title="Organizer Admin (Hongxiang &amp; Lucas)">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+        <span>Organizer Admin</span>
+      </button>
+    </div>
+  </footer>
+
+  <script src="./config.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

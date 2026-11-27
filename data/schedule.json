@@ -1,0 +1,1228 @@
+{
+  "conference": {
+    "name": "MUM 2026",
+    "subtitle": "Student Volunteers Schedule",
+    "timezone": "Europe/London",
+    "badgesPerVolunteer": 9,
+    "dates": [
+      "2026-12-01",
+      "2026-12-02",
+      "2026-12-03",
+      "2026-12-04"
+    ]
+  },
+  "notes": [
+    "Session SVs will be handed a device to take pictures of each presentation.",
+    "No microphone handing during sessions. All Authors will be put on the front at the end where people will be able to ask questions to all of them.",
+    "Quick Response SVs stay on-site and reachable during their shift for backup, wayfinding, or urgent requests."
+  ],
+  "volunteers": [
+    {
+      "name": "Munirah Alfaar",
+      "contact": "",
+      "note": ""
+    },
+    {
+      "name": "Safya Devautour",
+      "contact": "",
+      "note": ""
+    },
+    {
+      "name": "Shrawanti Anabattula",
+      "contact": "",
+      "note": ""
+    },
+    {
+      "name": "Qianyan Zhao",
+      "contact": "",
+      "note": ""
+    },
+    {
+      "name": "Samra Zafar",
+      "contact": "",
+      "note": ""
+    },
+    {
+      "name": "Sofia Glorioso",
+      "contact": "",
+      "note": ""
+    },
+    {
+      "name": "Alice Benedetti",
+      "contact": "",
+      "note": ""
+    },
+    {
+      "name": "Luca Hilbrich",
+      "contact": "",
+      "note": ""
+    },
+    {
+      "name": "James Ross",
+      "contact": "",
+      "note": ""
+    },
+    {
+      "name": "Juan Olaya",
+      "contact": "",
+      "note": ""
+    },
+    {
+      "name": "Anya Emmons",
+      "contact": "",
+      "note": ""
+    }
+  ],
+  "slots": [
+    {
+      "id": "tue-0",
+      "date": "2026-12-01",
+      "dayLabel": "Tue Dec 1",
+      "start": "08:00",
+      "end": "09:00",
+      "duration": 1.0,
+      "title": "Early Registration",
+      "room": "ARC Foyer",
+      "category": "regular",
+      "lanes": [
+        {
+          "id": "reg",
+          "label": "Registration",
+          "color": "reg",
+          "req": 2,
+          "assigned": []
+        }
+      ],
+      "details": [],
+      "notes": ""
+    },
+    {
+      "id": "tue-1",
+      "date": "2026-12-01",
+      "dayLabel": "Tue Dec 1",
+      "start": "09:00",
+      "end": "10:30",
+      "duration": 1.5,
+      "title": "Doctoral Consortium & Workshops",
+      "room": "ARC 224 · ARC 237A/B/C",
+      "category": "peak",
+      "lanes": [
+        {
+          "id": "reg",
+          "label": "Registration",
+          "color": "reg",
+          "req": 2,
+          "assigned": []
+        },
+        {
+          "id": "arc224",
+          "label": "ARC 224 · DC",
+          "color": "room",
+          "req": 1,
+          "assigned": []
+        },
+        {
+          "id": "arc237a",
+          "label": "ARC 237A · Creatures x Cyberspace",
+          "color": "room",
+          "req": 1,
+          "assigned": []
+        },
+        {
+          "id": "arc237b",
+          "label": "ARC 237B · PrEthics 2026",
+          "color": "room",
+          "req": 1,
+          "assigned": []
+        },
+        {
+          "id": "arc237c",
+          "label": "ARC 237C · WMT 2026",
+          "color": "room",
+          "req": 1,
+          "assigned": []
+        },
+        {
+          "id": "qr",
+          "label": "Quick Response",
+          "color": "qr",
+          "req": 1,
+          "assigned": []
+        }
+      ],
+      "details": [
+        {
+          "track": "Doctoral Consortium",
+          "room": "ARC 224",
+          "title": "Smart Homes and the Social Life of Everyday Domesticity (Konstantina Marra)"
+        },
+        {
+          "track": "Workshop",
+          "room": "ARC 237A",
+          "title": "Creatures x Cyberspace"
+        },
+        {
+          "track": "Workshop",
+          "room": "ARC 237B",
+          "title": "PrEthics 2026: Privacy and Ethics in Eye Tracking"
+        },
+        {
+          "track": "Workshop",
+          "room": "ARC 237C",
+          "title": "WMT 2026: When Materials Think"
+        }
+      ],
+      "notes": ""
+    },
+    {
+      "id": "tue-2",
+      "date": "2026-12-01",
+      "dayLabel": "Tue Dec 1",
+      "start": "10:30",
+      "end": "11:00",
+      "duration": 0.5,
+      "title": "Coffee break",
+      "room": "ARC Foyer",
+      "category": "break",
+      "lanes": [
+        {
+          "id": "reg",
+          "label": "Registration",
+          "color": "reg",
+          "req": 1,
+          "assigned": []
+        },
+        {
+          "id": "qr",
+          "label": "Coffee Break Help",
+          "color": "qr",
+          "req": 1,
+          "assigned": []
+        }
+      ],
+      "details": [],
+      "notes": ""
+    },
+    {
+      "id": "tue-3",
+      "date": "2026-12-01",
+      "dayLabel": "Tue Dec 1",
+      "start": "11:00",
+      "end": "12:30",
+      "duration": 1.5,
+      "title": "Doctoral Consortium & Workshops",
+      "room": "ARC 224 · ARC 237A/B/C",
+      "category": "regular",
+      "lanes": [
+        {
+          "id": "reg",
+          "label": "Registration",
+          "color": "reg",
+          "req": 1,
+          "assigned": []
+        },
+        {
+          "id": "arc224",
+          "label": "ARC 224 · DC",
+          "color": "room",
+          "req": 1,
+          "assigned": []
+        },
+        {
+          "id": "arc237a",
+          "label": "ARC 237A · Creatures x Cyberspace",
+          "color": "room",
+          "req": 1,
+          "assigned": []
+        },
+        {
+          "id": "arc237b",
+          "label": "ARC 237B · PrEthics 2026",
+          "color": "room",
+          "req": 1,
+          "assigned": []
+        },
+        {
+          "id": "arc237c",
+          "label": "ARC 237C · WMT 2026",
+          "color": "room",
+          "req": 1,
+          "assigned": []
+        },
+        {
+          "id": "qr",
+          "label": "Quick Response",
+          "color": "qr",
+          "req": 1,
+          "assigned": []
+        }
+      ],
+      "details": [
+        {
+          "track": "Doctoral Consortium",
+          "room": "ARC 224",
+          "title": "Design of VR Symptomatic Support for Anxiety Disorders (Takuto Arizumi)"
+        },
+        {
+          "track": "Workshop",
+          "room": "ARC 237A",
+          "title": "Creatures x Cyberspace"
+        },
+        {
+          "track": "Workshop",
+          "room": "ARC 237B",
+          "title": "PrEthics 2026: Privacy and Ethics in Eye Tracking"
+        },
+        {
+          "track": "Workshop",
+          "room": "ARC 237C",
+          "title": "WMT 2026: When Materials Think"
+        }
+      ],
+      "notes": ""
+    },
+    {
+      "id": "tue-4",
+      "date": "2026-12-01",
+      "dayLabel": "Tue Dec 1",
+      "start": "12:30",
+      "end": "14:00",
+      "duration": 1.5,
+      "title": "Lunch",
+      "room": "—",
+      "category": "lunch",
+      "lanes": [],
+      "details": [],
+      "notes": ""
+    },
+    {
+      "id": "tue-5",
+      "date": "2026-12-01",
+      "dayLabel": "Tue Dec 1",
+      "start": "14:00",
+      "end": "15:30",
+      "duration": 1.5,
+      "title": "Doctoral Consortium & Workshops",
+      "room": "ARC 224 · ARC 237A/B/C",
+      "category": "regular",
+      "lanes": [
+        {
+          "id": "reg",
+          "label": "Registration",
+          "color": "reg",
+          "req": 1,
+          "assigned": []
+        },
+        {
+          "id": "arc224",
+          "label": "ARC 224 · DC",
+          "color": "room",
+          "req": 1,
+          "assigned": []
+        },
+        {
+          "id": "arc237a",
+          "label": "ARC 237A · Creatures x Cyberspace",
+          "color": "room",
+          "req": 1,
+          "assigned": []
+        },
+        {
+          "id": "arc237b",
+          "label": "ARC 237B · PrEthics 2026",
+          "color": "room",
+          "req": 1,
+          "assigned": []
+        },
+        {
+          "id": "arc237c",
+          "label": "ARC 237C · ADAPT",
+          "color": "room",
+          "req": 1,
+          "assigned": []
+        },
+        {
+          "id": "qr",
+          "label": "Quick Response",
+          "color": "qr",
+          "req": 1,
+          "assigned": []
+        }
+      ],
+      "details": [
+        {
+          "track": "Doctoral Consortium",
+          "room": "ARC 224",
+          "title": "Designing for Self-Compassion Through Explicit Reflection: Towards a Theory for Personal Informatics (Meagan B. Loerakker)"
+        },
+        {
+          "track": "Workshop",
+          "room": "ARC 237A",
+          "title": "Creatures x Cyberspace"
+        },
+        {
+          "track": "Workshop",
+          "room": "ARC 237B",
+          "title": "PrEthics 2026: Privacy and Ethics in Eye Tracking"
+        },
+        {
+          "track": "Workshop",
+          "room": "ARC 237C",
+          "title": "ADAPT: Adaptive Developer–AI Programming Tools"
+        }
+      ],
+      "notes": ""
+    },
+    {
+      "id": "tue-6",
+      "date": "2026-12-01",
+      "dayLabel": "Tue Dec 1",
+      "start": "15:30",
+      "end": "16:00",
+      "duration": 0.5,
+      "title": "Coffee break",
+      "room": "ARC Foyer",
+      "category": "break",
+      "lanes": [
+        {
+          "id": "reg",
+          "label": "Registration",
+          "color": "reg",
+          "req": 1,
+          "assigned": []
+        },
+        {
+          "id": "qr",
+          "label": "Coffee Break Help",
+          "color": "qr",
+          "req": 1,
+          "assigned": []
+        }
+      ],
+      "details": [],
+      "notes": ""
+    },
+    {
+      "id": "tue-7",
+      "date": "2026-12-01",
+      "dayLabel": "Tue Dec 1",
+      "start": "16:00",
+      "end": "17:30",
+      "duration": 1.5,
+      "title": "Workshops",
+      "room": "ARC 237A / 237B / 237C",
+      "category": "regular",
+      "lanes": [
+        {
+          "id": "reg",
+          "label": "Registration",
+          "color": "reg",
+          "req": 1,
+          "assigned": []
+        },
+        {
+          "id": "arc237a",
+          "label": "ARC 237A · Creatures x Cyberspace",
+          "color": "room",
+          "req": 1,
+          "assigned": []
+        },
+        {
+          "id": "arc237b",
+          "label": "ARC 237B · PrEthics 2026",
+          "color": "room",
+          "req": 1,
+          "assigned": []
+        },
+        {
+          "id": "arc237c",
+          "label": "ARC 237C · ADAPT",
+          "color": "room",
+          "req": 1,
+          "assigned": []
+        },
+        {
+          "id": "qr",
+          "label": "Quick Response",
+          "color": "qr",
+          "req": 1,
+          "assigned": []
+        }
+      ],
+      "details": [
+        {
+          "track": "Workshop",
+          "room": "ARC 237A",
+          "title": "Creatures x Cyberspace"
+        },
+        {
+          "track": "Workshop",
+          "room": "ARC 237B",
+          "title": "PrEthics 2026: Privacy and Ethics in Eye Tracking"
+        },
+        {
+          "track": "Workshop",
+          "room": "ARC 237C",
+          "title": "ADAPT: Adaptive Developer–AI Programming Tools"
+        }
+      ],
+      "notes": ""
+    },
+    {
+      "id": "tue-8",
+      "date": "2026-12-01",
+      "dayLabel": "Tue Dec 1",
+      "start": "19:30",
+      "end": "22:30",
+      "duration": 3.0,
+      "title": "Welcome reception in Glasgow City Chambers",
+      "room": "Glasgow City Chambers",
+      "category": "social",
+      "lanes": [],
+      "details": [],
+      "notes": ""
+    },
+    {
+      "id": "wed-0",
+      "date": "2026-12-02",
+      "dayLabel": "Wed Dec 2",
+      "start": "08:00",
+      "end": "09:00",
+      "duration": 1.0,
+      "title": "Early Registration",
+      "room": "ARC Foyer",
+      "category": "regular",
+      "lanes": [
+        {
+          "id": "reg",
+          "label": "Registration",
+          "color": "reg",
+          "req": 2,
+          "assigned": []
+        }
+      ],
+      "details": [],
+      "notes": ""
+    },
+    {
+      "id": "wed-1",
+      "date": "2026-12-02",
+      "dayLabel": "Wed Dec 2",
+      "start": "09:00",
+      "end": "10:30",
+      "duration": 1.5,
+      "title": "Opening & Keynote 1",
+      "room": "ARC 237ABC",
+      "category": "peak",
+      "lanes": [
+        {
+          "id": "reg",
+          "label": "Registration",
+          "color": "reg",
+          "req": 2,
+          "assigned": []
+        },
+        {
+          "id": "room",
+          "label": "Keynote Hall Support",
+          "color": "room",
+          "req": 3,
+          "assigned": []
+        },
+        {
+          "id": "qr",
+          "label": "Quick Response",
+          "color": "qr",
+          "req": 1,
+          "assigned": []
+        }
+      ],
+      "details": [],
+      "notes": ""
+    },
+    {
+      "id": "wed-2",
+      "date": "2026-12-02",
+      "dayLabel": "Wed Dec 2",
+      "start": "10:30",
+      "end": "11:00",
+      "duration": 0.5,
+      "title": "Coffee break",
+      "room": "ARC Foyer",
+      "category": "break",
+      "lanes": [
+        {
+          "id": "reg",
+          "label": "Registration",
+          "color": "reg",
+          "req": 1,
+          "assigned": []
+        },
+        {
+          "id": "qr",
+          "label": "Coffee Break Help",
+          "color": "qr",
+          "req": 1,
+          "assigned": []
+        }
+      ],
+      "details": [],
+      "notes": ""
+    },
+    {
+      "id": "wed-3",
+      "date": "2026-12-02",
+      "dayLabel": "Wed Dec 2",
+      "start": "11:00",
+      "end": "12:30",
+      "duration": 1.5,
+      "title": "Full Paper Session 1: Sports and Gaming",
+      "room": "ARC 237ABC",
+      "category": "regular",
+      "lanes": [
+        {
+          "id": "reg",
+          "label": "Registration",
+          "color": "reg",
+          "req": 1,
+          "assigned": []
+        },
+        {
+          "id": "room",
+          "label": "Session & Photo Support",
+          "color": "room",
+          "req": 2,
+          "assigned": []
+        },
+        {
+          "id": "qr",
+          "label": "Quick Response",
+          "color": "qr",
+          "req": 1,
+          "assigned": []
+        }
+      ],
+      "details": [],
+      "notes": ""
+    },
+    {
+      "id": "wed-4",
+      "date": "2026-12-02",
+      "dayLabel": "Wed Dec 2",
+      "start": "12:30",
+      "end": "14:00",
+      "duration": 1.5,
+      "title": "Lunch",
+      "room": "—",
+      "category": "lunch",
+      "lanes": [],
+      "details": [],
+      "notes": ""
+    },
+    {
+      "id": "wed-5",
+      "date": "2026-12-02",
+      "dayLabel": "Wed Dec 2",
+      "start": "14:00",
+      "end": "15:30",
+      "duration": 1.5,
+      "title": "Full Paper Session 2: Haptics and Multimodal Experiences",
+      "room": "ARC 237ABC",
+      "category": "regular",
+      "lanes": [
+        {
+          "id": "reg",
+          "label": "Registration",
+          "color": "reg",
+          "req": 1,
+          "assigned": []
+        },
+        {
+          "id": "room",
+          "label": "Session & Photo Support",
+          "color": "room",
+          "req": 2,
+          "assigned": []
+        },
+        {
+          "id": "qr",
+          "label": "Quick Response",
+          "color": "qr",
+          "req": 1,
+          "assigned": []
+        }
+      ],
+      "details": [],
+      "notes": ""
+    },
+    {
+      "id": "wed-6",
+      "date": "2026-12-02",
+      "dayLabel": "Wed Dec 2",
+      "start": "15:30",
+      "end": "16:00",
+      "duration": 0.5,
+      "title": "Coffee break",
+      "room": "ARC Foyer",
+      "category": "break",
+      "lanes": [
+        {
+          "id": "reg",
+          "label": "Registration",
+          "color": "reg",
+          "req": 1,
+          "assigned": []
+        },
+        {
+          "id": "qr",
+          "label": "Coffee Break Help",
+          "color": "qr",
+          "req": 1,
+          "assigned": []
+        }
+      ],
+      "details": [],
+      "notes": ""
+    },
+    {
+      "id": "wed-7",
+      "date": "2026-12-02",
+      "dayLabel": "Wed Dec 2",
+      "start": "16:00",
+      "end": "18:00",
+      "duration": 2.0,
+      "title": "Demos / Posters / Short Papers, and Mentorship Programme",
+      "room": "ARC 237ABC (Posters) · XR Lab (Demos)",
+      "category": "poster_demo",
+      "lanes": [
+        {
+          "id": "reg",
+          "label": "Registration",
+          "color": "reg",
+          "req": 1,
+          "assigned": []
+        },
+        {
+          "id": "poster",
+          "label": "ARC 237ABC · Poster Support",
+          "color": "room",
+          "req": 1,
+          "assigned": []
+        },
+        {
+          "id": "demo",
+          "label": "XR Lab · Demo Support",
+          "color": "room",
+          "req": 1,
+          "assigned": []
+        },
+        {
+          "id": "qr",
+          "label": "Quick Response",
+          "color": "qr",
+          "req": 2,
+          "assigned": []
+        }
+      ],
+      "details": [],
+      "notes": ""
+    },
+    {
+      "id": "thu-0",
+      "date": "2026-12-03",
+      "dayLabel": "Thu Dec 3",
+      "start": "08:00",
+      "end": "09:00",
+      "duration": 1.0,
+      "title": "Early Registration",
+      "room": "ARC Foyer",
+      "category": "regular",
+      "lanes": [
+        {
+          "id": "reg",
+          "label": "Registration",
+          "color": "reg",
+          "req": 2,
+          "assigned": []
+        }
+      ],
+      "details": [],
+      "notes": ""
+    },
+    {
+      "id": "thu-1",
+      "date": "2026-12-03",
+      "dayLabel": "Thu Dec 3",
+      "start": "09:00",
+      "end": "10:30",
+      "duration": 1.5,
+      "title": "Full Paper Session 3: Voice Interactions and Sound",
+      "room": "ARC 237ABC",
+      "category": "regular",
+      "lanes": [
+        {
+          "id": "reg",
+          "label": "Registration",
+          "color": "reg",
+          "req": 1,
+          "assigned": []
+        },
+        {
+          "id": "room",
+          "label": "Session & Photo Support",
+          "color": "room",
+          "req": 2,
+          "assigned": []
+        },
+        {
+          "id": "qr",
+          "label": "Quick Response",
+          "color": "qr",
+          "req": 1,
+          "assigned": []
+        }
+      ],
+      "details": [],
+      "notes": ""
+    },
+    {
+      "id": "thu-2",
+      "date": "2026-12-03",
+      "dayLabel": "Thu Dec 3",
+      "start": "10:30",
+      "end": "11:00",
+      "duration": 0.5,
+      "title": "Coffee break",
+      "room": "ARC Foyer",
+      "category": "break",
+      "lanes": [
+        {
+          "id": "reg",
+          "label": "Registration",
+          "color": "reg",
+          "req": 1,
+          "assigned": []
+        },
+        {
+          "id": "qr",
+          "label": "Coffee Break Help",
+          "color": "qr",
+          "req": 1,
+          "assigned": []
+        }
+      ],
+      "details": [],
+      "notes": ""
+    },
+    {
+      "id": "thu-3",
+      "date": "2026-12-03",
+      "dayLabel": "Thu Dec 3",
+      "start": "11:00",
+      "end": "12:30",
+      "duration": 1.5,
+      "title": "Demos / Posters / Short Papers",
+      "room": "ARC 237ABC (Posters) · XR Lab (Demos)",
+      "category": "poster_demo",
+      "lanes": [
+        {
+          "id": "reg",
+          "label": "Registration",
+          "color": "reg",
+          "req": 1,
+          "assigned": []
+        },
+        {
+          "id": "poster",
+          "label": "ARC 237ABC · Poster Support",
+          "color": "room",
+          "req": 1,
+          "assigned": []
+        },
+        {
+          "id": "demo",
+          "label": "XR Lab · Demo Support",
+          "color": "room",
+          "req": 1,
+          "assigned": []
+        },
+        {
+          "id": "qr",
+          "label": "Quick Response",
+          "color": "qr",
+          "req": 1,
+          "assigned": []
+        }
+      ],
+      "details": [],
+      "notes": ""
+    },
+    {
+      "id": "thu-4",
+      "date": "2026-12-03",
+      "dayLabel": "Thu Dec 3",
+      "start": "12:30",
+      "end": "14:00",
+      "duration": 1.5,
+      "title": "Lunch",
+      "room": "—",
+      "category": "lunch",
+      "lanes": [],
+      "details": [],
+      "notes": ""
+    },
+    {
+      "id": "thu-5",
+      "date": "2026-12-03",
+      "dayLabel": "Thu Dec 3",
+      "start": "14:00",
+      "end": "15:30",
+      "duration": 1.5,
+      "title": "Full Paper Session 4: Emotions, Accessibility & Lived Experiences",
+      "room": "ARC 237ABC",
+      "category": "regular",
+      "lanes": [
+        {
+          "id": "reg",
+          "label": "Registration",
+          "color": "reg",
+          "req": 1,
+          "assigned": []
+        },
+        {
+          "id": "room",
+          "label": "Session & Photo Support",
+          "color": "room",
+          "req": 2,
+          "assigned": []
+        },
+        {
+          "id": "qr",
+          "label": "Quick Response",
+          "color": "qr",
+          "req": 1,
+          "assigned": []
+        }
+      ],
+      "details": [],
+      "notes": ""
+    },
+    {
+      "id": "thu-6",
+      "date": "2026-12-03",
+      "dayLabel": "Thu Dec 3",
+      "start": "15:30",
+      "end": "16:00",
+      "duration": 0.5,
+      "title": "Coffee break",
+      "room": "ARC Foyer",
+      "category": "break",
+      "lanes": [
+        {
+          "id": "reg",
+          "label": "Registration",
+          "color": "reg",
+          "req": 1,
+          "assigned": []
+        },
+        {
+          "id": "qr",
+          "label": "Coffee Break Help",
+          "color": "qr",
+          "req": 1,
+          "assigned": []
+        }
+      ],
+      "details": [],
+      "notes": ""
+    },
+    {
+      "id": "thu-7",
+      "date": "2026-12-03",
+      "dayLabel": "Thu Dec 3",
+      "start": "16:00",
+      "end": "17:30",
+      "duration": 1.5,
+      "title": "Full Paper Session 5: Mixed Reality Experiences",
+      "room": "ARC 237ABC",
+      "category": "regular",
+      "lanes": [
+        {
+          "id": "reg",
+          "label": "Registration",
+          "color": "reg",
+          "req": 1,
+          "assigned": []
+        },
+        {
+          "id": "room",
+          "label": "Session & Photo Support",
+          "color": "room",
+          "req": 2,
+          "assigned": []
+        },
+        {
+          "id": "qr",
+          "label": "Quick Response",
+          "color": "qr",
+          "req": 1,
+          "assigned": []
+        }
+      ],
+      "details": [],
+      "notes": ""
+    },
+    {
+      "id": "thu-8",
+      "date": "2026-12-03",
+      "dayLabel": "Thu Dec 3",
+      "start": "18:00",
+      "end": "22:30",
+      "duration": 4.5,
+      "title": "Evening banquet at Òran Mór",
+      "room": "Òran Mór",
+      "category": "social",
+      "lanes": [],
+      "details": [],
+      "notes": ""
+    },
+    {
+      "id": "fri-0",
+      "date": "2026-12-04",
+      "dayLabel": "Fri Dec 4",
+      "start": "08:00",
+      "end": "09:00",
+      "duration": 1.0,
+      "title": "Early Registration",
+      "room": "ARC Foyer",
+      "category": "regular",
+      "lanes": [
+        {
+          "id": "reg",
+          "label": "Registration",
+          "color": "reg",
+          "req": 2,
+          "assigned": []
+        }
+      ],
+      "details": [],
+      "notes": ""
+    },
+    {
+      "id": "fri-1",
+      "date": "2026-12-04",
+      "dayLabel": "Fri Dec 4",
+      "start": "09:00",
+      "end": "10:30",
+      "duration": 1.5,
+      "title": "Full Paper Session 6: Human-Centered Privacy and Security",
+      "room": "ARC 237ABC",
+      "category": "regular",
+      "lanes": [
+        {
+          "id": "reg",
+          "label": "Registration",
+          "color": "reg",
+          "req": 1,
+          "assigned": []
+        },
+        {
+          "id": "room",
+          "label": "Session & Photo Support",
+          "color": "room",
+          "req": 2,
+          "assigned": []
+        },
+        {
+          "id": "qr",
+          "label": "Quick Response",
+          "color": "qr",
+          "req": 1,
+          "assigned": []
+        }
+      ],
+      "details": [],
+      "notes": ""
+    },
+    {
+      "id": "fri-2",
+      "date": "2026-12-04",
+      "dayLabel": "Fri Dec 4",
+      "start": "10:30",
+      "end": "11:00",
+      "duration": 0.5,
+      "title": "Coffee break",
+      "room": "ARC Foyer",
+      "category": "break",
+      "lanes": [
+        {
+          "id": "reg",
+          "label": "Registration",
+          "color": "reg",
+          "req": 1,
+          "assigned": []
+        },
+        {
+          "id": "qr",
+          "label": "Coffee Break Help",
+          "color": "qr",
+          "req": 1,
+          "assigned": []
+        }
+      ],
+      "details": [],
+      "notes": ""
+    },
+    {
+      "id": "fri-3",
+      "date": "2026-12-04",
+      "dayLabel": "Fri Dec 4",
+      "start": "11:00",
+      "end": "12:30",
+      "duration": 1.5,
+      "title": "Full Paper Session 7: Mobile, Wearable and Public Interactions",
+      "room": "ARC 237ABC",
+      "category": "regular",
+      "lanes": [
+        {
+          "id": "reg",
+          "label": "Registration",
+          "color": "reg",
+          "req": 1,
+          "assigned": []
+        },
+        {
+          "id": "room",
+          "label": "Session & Photo Support",
+          "color": "room",
+          "req": 2,
+          "assigned": []
+        },
+        {
+          "id": "qr",
+          "label": "Quick Response",
+          "color": "qr",
+          "req": 1,
+          "assigned": []
+        }
+      ],
+      "details": [],
+      "notes": ""
+    },
+    {
+      "id": "fri-4",
+      "date": "2026-12-04",
+      "dayLabel": "Fri Dec 4",
+      "start": "12:30",
+      "end": "14:00",
+      "duration": 1.5,
+      "title": "Lunch",
+      "room": "—",
+      "category": "lunch",
+      "lanes": [],
+      "details": [],
+      "notes": ""
+    },
+    {
+      "id": "fri-5",
+      "date": "2026-12-04",
+      "dayLabel": "Fri Dec 4",
+      "start": "14:00",
+      "end": "15:30",
+      "duration": 1.5,
+      "title": "Full Paper Session 8: Interacting with AI",
+      "room": "ARC 237ABC",
+      "category": "regular",
+      "lanes": [
+        {
+          "id": "reg",
+          "label": "Registration",
+          "color": "reg",
+          "req": 1,
+          "assigned": []
+        },
+        {
+          "id": "room",
+          "label": "Session & Photo Support",
+          "color": "room",
+          "req": 2,
+          "assigned": []
+        },
+        {
+          "id": "qr",
+          "label": "Quick Response",
+          "color": "qr",
+          "req": 1,
+          "assigned": []
+        }
+      ],
+      "details": [],
+      "notes": ""
+    },
+    {
+      "id": "fri-6",
+      "date": "2026-12-04",
+      "dayLabel": "Fri Dec 4",
+      "start": "15:30",
+      "end": "16:00",
+      "duration": 0.5,
+      "title": "Coffee break",
+      "room": "ARC Foyer",
+      "category": "break",
+      "lanes": [
+        {
+          "id": "reg",
+          "label": "Registration",
+          "color": "reg",
+          "req": 1,
+          "assigned": []
+        },
+        {
+          "id": "qr",
+          "label": "Coffee Break Help",
+          "color": "qr",
+          "req": 1,
+          "assigned": []
+        }
+      ],
+      "details": [],
+      "notes": ""
+    },
+    {
+      "id": "fri-7",
+      "date": "2026-12-04",
+      "dayLabel": "Fri Dec 4",
+      "start": "16:00",
+      "end": "17:30",
+      "duration": 1.5,
+      "title": "Keynote 2, Closing & Town Hall",
+      "room": "ARC 237ABC",
+      "category": "peak",
+      "lanes": [
+        {
+          "id": "reg",
+          "label": "Registration",
+          "color": "reg",
+          "req": 1,
+          "assigned": []
+        },
+        {
+          "id": "room",
+          "label": "Keynote & Closing Support",
+          "color": "room",
+          "req": 2,
+          "assigned": []
+        },
+        {
+          "id": "qr",
+          "label": "Quick Response",
+          "color": "qr",
+          "req": 1,
+          "assigned": []
+        }
+      ],
+      "details": [],
+      "notes": ""
+    }
+  ]
+}

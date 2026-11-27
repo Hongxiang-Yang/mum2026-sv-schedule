@@ -1,0 +1,1439 @@
+(() => {
+  "use strict";
+
+  const CFG = window.MUM_CONFIG || {};
+  const STORAGE_API_KEY = "mum2026_apps_script_url";
+  const STORAGE_SHEET_KEY = "mum2026_sheet_url";
+  const STORAGE_SV_KEY = "mum2026_selected_sv";
+  const STORAGE_THEME_KEY = "mum2026_theme";
+  const STORAGE_DRAFT_KEY = "mum2026_local_assignments_v7";
+  const SESSION_ADMIN_KEY = "mum2026_admin_unlocked";
+
+  const DAYS_META = [
+    { date: "2026-12-01", label: "Tuesday, Dec 1", short: "Tue, Dec 1", venue: "ARC 224 (DC) · ARC 237A/B/C (Workshops)" },
+    { date: "2026-12-02", label: "Wednesday, Dec 2", short: "Wed, Dec 2", venue: "ARC 237ABC" },
+    { date: "2026-12-03", label: "Thursday, Dec 3", short: "Thu, Dec 3", venue: "ARC 237ABC" },
+    { date: "2026-12-04", label: "Friday, Dec 4", short: "Fri, Dec 4", venue: "ARC 237ABC" },
+  ];
+
+  const state = {
+    data: null,
+    sourceMode: "draft", // live | draft | error
+    lastSyncedAt: null,
+    activeView: "schedule", // schedule | my-shifts | fairness | admin
+    dayFilter: "2026-12-01",
+    searchQuery: "",
+    selectedSV: "",
+    adminUnlocked: sessionStorage.getItem(SESSION_ADMIN_KEY) === "1",
+    toastTimer: null,
+    refreshTimer: null,
+  };
+
+  function esc(str) {
+    return String(str ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function showToast(msg) {
+    const el = document.getElementById("toast");
+    if (!el) return;
+    el.textContent = msg;
+    el.classList.remove("hidden");
+    clearTimeout(state.toastTimer);
+    state.toastTimer = setTimeout(() => el.classList.add("hidden"), 2800);
+  }
+
+  function getApiUrl() {
+    const params = new URLSearchParams(window.location.search);
+    const paramApi = params.get("api");
+    if (paramApi) return paramApi.trim();
+    const saved = localStorage.getItem(STORAGE_API_KEY);
+    if (saved) return saved.trim();
+    return (CFG.APPS_SCRIPT_URL || "").trim();
+  }
+
+  function getSheetUrl() {
+    const saved = localStorage.getItem(STORAGE_SHEET_KEY);
+    if (saved) return saved.trim();
+    return (CFG.GOOGLE_SHEET_URL || "").trim();
+  }
+
+  function getAdminPasscode() {
+    return String(CFG.ADMIN_PASSCODE || "mum2026");
+  }
+
+  function getGlasgowDate() {
+    const tz = CFG.CONFERENCE_TIMEZONE || "Europe/London";
+    const fmt = new Intl.DateTimeFormat("en-GB", {
+      timeZone: tz,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    });
+    const parts = Object.fromEntries(fmt.formatToParts(new Date()).map((p) => [p.type, p.value]));
+    return `${parts.year}-${parts.month}-${parts.day}`;
+  }
+
+  function formatHours(h) {
+    const rounded = Math.round(h * 10) / 10;
+    return Number.isInteger(rounded) ? `${rounded}.0h` : `${rounded}h`;
+  }
+
+  function getSlotLanes(slot) {
+    return Array.isArray(slot.lanes) ? slot.lanes.filter((ln) => ln.req > 0 || (ln.assigned && ln.assigned.length > 0)) : [];
+  }
+
+  function getSlotRequiredTotal(slot) {
+    return getSlotLanes(slot).reduce((sum, ln) => sum + Number(ln.req || 0), 0);
+  }
+
+  function getSlotAllNames(slot) {
+    const out = [];
+    getSlotLanes(slot).forEach((ln) => {
+      (ln.assigned || []).forEach((n) => out.push(n));
+    });
+    return out;
+  }
+
+  function getDuplicateNames(slot) {
+    const counts = {};
+    getSlotAllNames(slot).forEach((n) => {
+      counts[n] = (counts[n] || 0) + 1;
+    });
+    return new Set(Object.keys(counts).filter((n) => counts[n] > 1));
+  }
+
+  function getQuotaBadges() {
+    const slots = state.data?.slots || [];
+    const vols = state.data?.volunteers?.length || 11;
+    const totalSeats = slots.reduce((sum, s) => sum + getSlotRequiredTotal(s), 0);
+    if (totalSeats > 0 && vols > 0) {
+      return Math.ceil(totalSeats / vols);
+    }
+    return Number(state.data?.conference?.badgesPerVolunteer || 9);
+  }
+
+  function computeVolunteerStats(data) {
+    const names = (data.volunteers || []).map((v) => v.name);
+    const map = {};
+    names.forEach((n) => {
+      map[n] = {
+        name: n,
+        count: 0,
+        total: 0,
+        byDay: {
+          "2026-12-01": 0,
+          "2026-12-02": 0,
+          "2026-12-03": 0,
+          "2026-12-04": 0,
+        },
+        shifts: [],
+      };
+    });
+
+    (data.slots || []).forEach((slot) => {
+      const dur = Number(slot.duration || 0);
+      getSlotLanes(slot).forEach((ln) => {
+        (ln.assigned || []).forEach((name) => {
+          if (!map[name]) {
+            map[name] = {
+              name,
+              count: 0,
+              total: 0,
+              byDay: { "2026-12-01": 0, "2026-12-02": 0, "2026-12-03": 0, "2026-12-04": 0 },
+              shifts: [],
+            };
+          }
+          map[name].count += 1;
+          map[name].total += dur;
+          map[name].byDay[slot.date] = (map[name].byDay[slot.date] || 0) + dur;
+          map[name].shifts.push({ slot, lane: ln });
+        });
+      });
+    });
+
+    return Object.values(map);
+  }
+
+  // ---------- Persistence (Google Sheets + Local Draft) ----------
+  function saveLocalDraft() {
+    if (!state.data) return;
+    const map = {};
+    state.data.slots.forEach((s) => {
+      const lanesMap = {};
+      (s.lanes || []).forEach((ln) => {
+        lanesMap[ln.id] = {
+          label: ln.label,
+          req: ln.req,
+          assigned: [...(ln.assigned || [])],
+        };
+      });
+      map[s.id] = lanesMap;
+    });
+    localStorage.setItem(STORAGE_DRAFT_KEY, JSON.stringify(map));
+  }
+
+  function applyLocalDraftIfNoApi(data) {
+    if (getApiUrl()) return data;
+    try {
+      const raw = localStorage.getItem(STORAGE_DRAFT_KEY);
+      if (!raw) return data;
+      const savedMap = JSON.parse(raw);
+      data.slots.forEach((s) => {
+        const lanesSaved = savedMap[s.id];
+        if (!lanesSaved || !Array.isArray(s.lanes)) return;
+        s.lanes.forEach((ln) => {
+          const entry = lanesSaved[ln.id];
+          if (!entry) return;
+          if (typeof entry.label === "string") ln.label = entry.label;
+          if (typeof entry.req === "number") ln.req = entry.req;
+          if (Array.isArray(entry.assigned)) ln.assigned = entry.assigned;
+        });
+      });
+    } catch (err) {
+      console.warn("Could not read local draft:", err);
+    }
+    return data;
+  }
+
+  async function syncLaneToServer(slot, lane) {
+    saveLocalDraft();
+    const apiUrl = getApiUrl();
+    if (!apiUrl) return;
+    try {
+      const res = await fetch(apiUrl, {
+        method: "POST",
+        headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: JSON.stringify({
+          action: "update_lane",
+          slotId: slot.id,
+          laneId: lane.id,
+          assigned: lane.assigned,
+        }),
+      });
+      const json = await res.json();
+      if (json && json.ok && Array.isArray(json.slots)) {
+        state.data = json;
+        state.sourceMode = "live";
+        state.lastSyncedAt = new Date();
+        renderAll();
+      } else if (json && json.error) {
+        showToast(`Sync error: ${json.error}`);
+      }
+    } catch (err) {
+      console.warn("Failed to sync lane to Google Sheets:", err);
+      state.sourceMode = "error";
+      renderSyncStatus();
+    }
+  }
+
+  async function syncLaneConfigsToServer(laneConfigs) {
+    saveLocalDraft();
+    const apiUrl = getApiUrl();
+    if (!apiUrl) return true;
+    try {
+      const res = await fetch(apiUrl, {
+        method: "POST",
+        headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: JSON.stringify({
+          action: "update_lane_configs",
+          adminPasscode: getAdminPasscode(),
+          laneConfigs,
+        }),
+      });
+      const json = await res.json();
+      if (json && json.ok && Array.isArray(json.slots)) {
+        state.data = json;
+        state.sourceMode = "live";
+        state.lastSyncedAt = new Date();
+        renderAll();
+        return true;
+      }
+      if (json && json.error) showToast(`Sync error: ${json.error}`);
+      return false;
+    } catch (err) {
+      console.warn("Failed to sync lane configs:", err);
+      state.sourceMode = "error";
+      renderSyncStatus();
+      return false;
+    }
+  }
+
+  async function bulkSyncToServer() {
+    saveLocalDraft();
+    const apiUrl = getApiUrl();
+    if (!apiUrl || !state.data) return;
+    try {
+      const res = await fetch(apiUrl, {
+        method: "POST",
+        headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: JSON.stringify({
+          action: "bulk_sync",
+          adminPasscode: getAdminPasscode(),
+          slots: state.data.slots.map((s) => ({
+            id: s.id,
+            lanes: (s.lanes || []).map((ln) => ({ id: ln.id, assigned: ln.assigned || [] })),
+          })),
+        }),
+      });
+      const json = await res.json();
+      if (json && json.ok && Array.isArray(json.slots)) {
+        state.data = json;
+        state.sourceMode = "live";
+        state.lastSyncedAt = new Date();
+        renderAll();
+      }
+    } catch (err) {
+      console.warn("Bulk sync failed:", err);
+      state.sourceMode = "error";
+      renderSyncStatus();
+    }
+  }
+
+  async function loadScheduleData(manual = false) {
+    const refreshIcon = document.getElementById("refresh-icon");
+    if (manual && refreshIcon) refreshIcon.classList.add("spin");
+
+    const apiUrl = getApiUrl();
+    const fallbackUrl = CFG.FALLBACK_JSON_URL || "./data/schedule.json";
+
+    let loaded = null;
+    if (apiUrl) {
+      try {
+        const sep = apiUrl.includes("?") ? "&" : "?";
+        const res = await fetch(`${apiUrl}${sep}_t=${Date.now()}`, { cache: "no-store" });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const json = await res.json();
+        if (json && Array.isArray(json.slots)) {
+          loaded = json;
+          state.sourceMode = "live";
+        }
+      } catch (err) {
+        console.warn("Live Apps Script fetch failed, using local fallback:", err);
+        state.sourceMode = "error";
+      }
+    }
+
+    if (!loaded) {
+      try {
+        const res = await fetch(`${fallbackUrl}?_t=${Date.now()}`, { cache: "no-store" });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        loaded = applyLocalDraftIfNoApi(await res.json());
+        if (!apiUrl) state.sourceMode = "draft";
+      } catch (err) {
+        console.error("Failed to load fallback schedule.json:", err);
+      }
+    }
+
+    if (manual && refreshIcon) {
+      setTimeout(() => refreshIcon.classList.remove("spin"), 350);
+    }
+
+    if (loaded) {
+      state.data = loaded;
+      state.lastSyncedAt = new Date();
+      populateVolunteerSelects();
+      renderAll();
+    }
+  }
+
+  // ---------- Drag-and-Drop Mutations ----------
+  function findLane(slotId, laneId) {
+    const slot = state.data?.slots?.find((s) => s.id === slotId);
+    if (!slot) return { slot: null, lane: null };
+    const lane = (slot.lanes || []).find((ln) => ln.id === laneId) || null;
+    return { slot, lane };
+  }
+
+  function assignVolunteerToLane(name, slotId, laneId, fromSlotId = "", fromLaneId = "") {
+    if (!state.data || !name) return;
+    const { slot, lane } = findLane(slotId, laneId);
+    if (!slot || !lane) return;
+
+    if (fromSlotId === slotId && fromLaneId === laneId) return;
+
+    const isMove = Boolean(fromSlotId && fromLaneId);
+    if (!isMove) {
+      const stats = computeVolunteerStats(state.data);
+      const person = stats.find((v) => v.name === name);
+      const quota = getQuotaBadges();
+      if (person && person.count >= quota) {
+        showToast(`${name} has already used all ${quota} shift badges.`);
+        return;
+      }
+    }
+
+    const targetList = lane.assigned || [];
+    if (targetList.length >= lane.req) {
+      showToast(`${lane.label} is already full (${targetList.length}/${lane.req}).`);
+      return;
+    }
+
+    if (fromSlotId !== slotId && getSlotAllNames(slot).includes(name)) {
+      showToast(`${name} is already assigned to ${slot.start}–${slot.end}.`);
+      return;
+    }
+
+    let sourceSlot = null;
+    if (isMove) {
+      const foundSrc = findLane(fromSlotId, fromLaneId);
+      sourceSlot = foundSrc.slot;
+      if (foundSrc.lane && Array.isArray(foundSrc.lane.assigned)) {
+        const idx = foundSrc.lane.assigned.indexOf(name);
+        if (idx !== -1) foundSrc.lane.assigned.splice(idx, 1);
+      }
+    }
+
+    targetList.push(name);
+    lane.assigned = targetList;
+
+    const updatedStats = computeVolunteerStats(state.data).find((v) => v.name === name);
+    const quota = getQuotaBadges();
+    if (updatedStats && updatedStats.count === quota && !isMove) {
+      showToast(`${name}: all ${quota} shifts placed (${formatHours(updatedStats.total)})!`);
+    } else {
+      showToast(`${name} placed in ${lane.label} (${slot.start}–${slot.end})`);
+    }
+
+    renderAll();
+    if (sourceSlot) {
+      bulkSyncToServer();
+    } else {
+      syncLaneToServer(slot, lane);
+    }
+  }
+
+  function removeVolunteerFromLane(name, slotId, laneId) {
+    if (!state.data) return;
+    const { slot, lane } = findLane(slotId, laneId);
+    if (!slot || !lane || !Array.isArray(lane.assigned)) return;
+    const idx = lane.assigned.indexOf(name);
+    if (idx === -1) return;
+    lane.assigned.splice(idx, 1);
+    renderAll();
+    syncLaneToServer(slot, lane);
+  }
+
+  // Backend-only helpers (no public buttons)
+  function autoFillRemainingIntoQuickResponse() {
+    if (!state.data) return 0;
+    const quota = getQuotaBadges();
+    const stats = computeVolunteerStats(state.data);
+    const remainingMap = {};
+    const hoursMap = {};
+    stats.forEach((v) => {
+      remainingMap[v.name] = Math.max(0, quota - v.count);
+      hoursMap[v.name] = v.total;
+    });
+
+    const colorRank = (ln) => (ln.color === "qr" ? 0 : ln.color === "reg" ? 1 : 2);
+    const openSeats = [];
+    for (const slot of state.data.slots) {
+      for (const ln of getSlotLanes(slot)) {
+        const cur = (ln.assigned || []).length;
+        for (let k = cur; k < ln.req; k++) {
+          openSeats.push({ slot, lane: ln });
+        }
+      }
+    }
+
+    openSeats.sort((a, b) => {
+      if (b.slot.duration !== a.slot.duration) return b.slot.duration - a.slot.duration;
+      return colorRank(a.lane) - colorRank(b.lane);
+    });
+
+    let placed = 0;
+    const leftoverSeats = [];
+    for (const { slot, lane } of openSeats) {
+      const candidates = Object.keys(remainingMap)
+        .filter((n) => remainingMap[n] > 0 && !getSlotAllNames(slot).includes(n));
+      if (!candidates.length) {
+        leftoverSeats.push({ slot, lane });
+        continue;
+      }
+      candidates.sort((a, b) => {
+        if (slot.duration >= 1.5) {
+          if (Math.abs(hoursMap[a] - hoursMap[b]) > 0.01) return hoursMap[a] - hoursMap[b];
+        } else {
+          if (Math.abs(hoursMap[a] - hoursMap[b]) > 0.01) return hoursMap[b] - hoursMap[a];
+        }
+        return remainingMap[b] - remainingMap[a];
+      });
+      const chosen = candidates[0];
+      lane.assigned.push(chosen);
+      remainingMap[chosen] -= 1;
+      hoursMap[chosen] += Number(slot.duration || 0);
+      placed += 1;
+    }
+
+    for (const { slot, lane } of leftoverSeats) {
+      const needVol = Object.keys(remainingMap).find((n) => remainingMap[n] > 0);
+      if (!needVol) break;
+      const inSlot = new Set(getSlotAllNames(slot));
+      let repaired = false;
+      const otherSlots = [...state.data.slots].sort((a, b) => (a.duration === slot.duration ? 0 : 1) - (b.duration === slot.duration ? 0 : 1));
+      for (const s2 of otherSlots) {
+        if (s2.id === slot.id || getSlotAllNames(s2).includes(needVol)) continue;
+        for (const ln2 of getSlotLanes(s2)) {
+          const list2 = ln2.assigned || [];
+          const swapIdx = list2.findIndex((other) => !inSlot.has(other));
+          if (swapIdx !== -1) {
+            const moved = list2[swapIdx];
+            list2[swapIdx] = needVol;
+            lane.assigned.push(moved);
+            remainingMap[needVol] -= 1;
+            hoursMap[needVol] += Number(s2.duration || 0);
+            hoursMap[moved] += Number(slot.duration || 0) - Number(s2.duration || 0);
+            placed += 1;
+            repaired = true;
+            break;
+          }
+        }
+        if (repaired) break;
+      }
+    }
+
+    renderAll();
+    bulkSyncToServer();
+    return placed;
+  }
+
+  function resetAllAssignments() {
+    if (!state.data) return;
+    state.data.slots.forEach((s) => {
+      (s.lanes || []).forEach((ln) => {
+        ln.assigned = [];
+      });
+    });
+    renderAll();
+    bulkSyncToServer();
+  }
+
+  window.MUM_BACKEND = {
+    autoFillRemaining: autoFillRemainingIntoQuickResponse,
+    resetAll: resetAllAssignments,
+  };
+
+  // ---------- Rendering ----------
+  function renderSyncStatus() {
+    const pill = document.getElementById("sync-status-pill");
+    const label = document.getElementById("sync-label");
+    const footer = document.getElementById("last-updated-footer");
+
+    pill.classList.remove("live", "error");
+    if (state.sourceMode === "live") {
+      pill.classList.add("live");
+      label.textContent = "Live · Google Sheets";
+    } else if (state.sourceMode === "error") {
+      pill.classList.add("error");
+      label.textContent = "Sync Error · Draft";
+    } else {
+      label.textContent = "Local Draft";
+    }
+
+    if (state.lastSyncedAt) {
+      footer.textContent = `Last synced: ${state.lastSyncedAt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}`;
+    }
+  }
+
+  function renderNavActiveState() {
+    document.querySelectorAll("[data-day-tab]").forEach((btn) => {
+      const active = state.activeView === "schedule" && btn.dataset.dayTab === state.dayFilter;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-selected", String(active));
+    });
+    document.querySelectorAll("[data-view-tab]").forEach((btn) => {
+      const active = btn.dataset.viewTab === state.activeView;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-selected", String(active));
+    });
+    document.querySelectorAll(".tab-panel").forEach((panel) => {
+      panel.classList.toggle("active", panel.id === `tab-${state.activeView}`);
+    });
+  }
+
+  function renderVolunteerPool() {
+    const poolEl = document.getElementById("volunteer-token-pool");
+    const hintEl = document.getElementById("pool-hint");
+    const quota = getQuotaBadges();
+    const stats = computeVolunteerStats(state.data);
+
+    hintEl.innerHTML = `Drag your name badge from here into any open task slot below. Everyone starts with <strong>${quota}</strong> equal shift badges.`;
+
+    poolEl.innerHTML = stats.map((v) => {
+      const remaining = Math.max(0, quota - v.count);
+      const isExhausted = remaining === 0;
+      const cls = [
+        "token-badge",
+        isExhausted ? "exhausted" : "",
+      ].filter(Boolean).join(" ");
+
+      return `
+        <div class="${cls}"
+             draggable="${!isExhausted}"
+             data-pool-sv="${esc(v.name)}"
+             title="${isExhausted ? `${v.name}: all ${quota} badges placed` : `Drag ${v.name} onto a shift below (${remaining} left)`}">
+          <span>${esc(v.name)}</span>
+          <span class="token-count">${isExhausted ? "Done" : remaining}</span>
+          <span class="token-hours">${formatHours(v.total)}</span>
+        </div>
+      `;
+    }).join("");
+  }
+
+  function renderScheduleTab() {
+    const slots = (state.data && state.data.slots) || [];
+    const q = state.searchQuery.trim().toLowerCase();
+
+    const headingEl = document.getElementById("schedule-active-heading");
+    if (state.dayFilter === "all") {
+      headingEl.textContent = "All 4 Days (Tue Dec 1 – Fri Dec 4)";
+    } else {
+      const dayMeta = DAYS_META.find((d) => d.date === state.dayFilter);
+      headingEl.textContent = dayMeta ? `${dayMeta.label} · ${dayMeta.venue}` : state.dayFilter;
+    }
+
+    const container = document.getElementById("schedule-days-container");
+    const htmlParts = [];
+
+    for (const dayInfo of DAYS_META) {
+      if (state.dayFilter !== "all" && state.dayFilter !== dayInfo.date) continue;
+
+      const daySlots = slots.filter((s) => {
+        if (s.date !== dayInfo.date) return false;
+        if (!q) return true;
+        const allNames = getSlotAllNames(s).join(" ").toLowerCase();
+        const detailsText = (s.details || []).map((d) => `${d.track} ${d.room} ${d.title}`).join(" ").toLowerCase();
+        const lanesText = getSlotLanes(s).map((ln) => ln.label).join(" ").toLowerCase();
+        return (
+          s.title.toLowerCase().includes(q) ||
+          s.room.toLowerCase().includes(q) ||
+          allNames.includes(q) ||
+          detailsText.includes(q) ||
+          lanesText.includes(q)
+        );
+      });
+
+      if (!daySlots.length) continue;
+
+      const rowsHtml = daySlots.map((s) => {
+        const dups = getDuplicateNames(s);
+        const lanes = getSlotLanes(s);
+        const reqTot = getSlotRequiredTotal(s);
+        const assTot = getSlotAllNames(s).length;
+        const isDashRow = lanes.length === 0;
+
+        let rightContentHtml = "";
+        if (isDashRow) {
+          rightContentHtml = `
+            <div class="lanes-grid dash-only">
+              <div class="dash-cell">—</div>
+              <div class="dash-cell">—</div>
+              <div class="dash-cell">—</div>
+            </div>
+          `;
+        } else {
+          const colsClass = lanes.length === 1 ? "cols-1" : (lanes.length === 2 || lanes.length === 4) ? "cols-2" : "cols-3";
+          const lanesHtml = lanes.map((lane) => {
+            const list = lane.assigned || [];
+            const isFull = list.length >= lane.req;
+            const colorCls = `lane-${lane.color || "room"}`;
+
+            const chips = list.map((n) => {
+              const isMatch = q && n.toLowerCase().includes(q);
+              const isHi = state.selectedSV && n === state.selectedSV;
+              const isDup = dups.has(n);
+              const extra = [isMatch || isHi ? "highlighted" : "", isDup ? "duplicate" : ""].filter(Boolean).join(" ");
+              return `
+                <span class="sv-chip ${colorCls} ${extra}"
+                      draggable="true"
+                      data-chip-sv="${esc(n)}"
+                      data-slot-id="${esc(s.id)}"
+                      data-lane-id="${esc(lane.id)}">
+                  <span>${esc(n)}</span>
+                  <button type="button"
+                          class="chip-remove"
+                          data-remove-sv="${esc(n)}"
+                          data-slot-id="${esc(s.id)}"
+                          data-lane-id="${esc(lane.id)}"
+                          aria-label="Remove ${esc(n)} from ${esc(lane.label)}"
+                          title="Return badge to pool">&times;</button>
+                </span>
+              `;
+            }).join("");
+
+            const hint = !isFull ? `<span class="drop-hint">Drag name here</span>` : "";
+
+            return `
+              <div class="lane-dropzone ${isFull ? "is-full" : ""}"
+                   data-drop-slot="${esc(s.id)}"
+                   data-drop-lane="${esc(lane.id)}">
+                <div class="lane-head">
+                  <span>${esc(lane.label)}</span>
+                  <span class="num">${list.length}/${lane.req}</span>
+                </div>
+                <div class="chips-wrap">
+                  ${chips}
+                  ${hint}
+                </div>
+              </div>
+            `;
+          }).join("");
+
+          rightContentHtml = `<div class="lanes-grid ${colsClass}">${lanesHtml}</div>`;
+        }
+
+        let capBadge = "";
+        if (!isDashRow) {
+          let capClass = "cap-open";
+          if (assTot === reqTot && dups.size === 0) capClass = "cap-ok";
+          else if (assTot > reqTot || dups.size > 0) capClass = "cap-gap";
+          capBadge = `<span class="cap-pill ${capClass}">${assTot}/${reqTot}</span>`;
+        }
+
+        const details = Array.isArray(s.details) ? s.details : [];
+        const hasDetails = details.length > 0 || lanes.length > 3;
+        const detailsHtml = details.length > 0
+          ? `<ul class="subtracks-list">${details.map((d) => `
+              <li class="subtrack-item">
+                <span class="subtrack-room">${esc(d.room)}</span>
+                <span class="subtrack-text"><strong>${esc(d.track)}:</strong> ${esc(d.title)}</span>
+              </li>`).join("")}</ul>`
+          : "";
+
+        const rowClasses = [
+          "slot-row",
+          isDashRow ? "is-dash-row" : "",
+          s.category === "break" ? "is-break" : "",
+          hasDetails ? "has-details" : "",
+        ].filter(Boolean).join(" ");
+
+        return `
+          <div class="${rowClasses}">
+            <div class="slot-time-col">
+              <span class="slot-time">${esc(s.start)}–${esc(s.end)}</span>
+              <span class="slot-dur">${formatHours(s.duration)}</span>
+            </div>
+            <div class="slot-info-col">
+              <div class="slot-title">${esc(s.title)}</div>
+              <div class="slot-subline">
+                ${capBadge}
+                ${s.room && s.room !== "—" ? `<span>${esc(s.room)}</span>` : ""}
+              </div>
+              ${detailsHtml}
+            </div>
+            ${rightContentHtml}
+          </div>
+        `;
+      }).join("");
+
+      const dayHeaderHtml = state.dayFilter === "all"
+        ? `<div class="day-header"><h2>${esc(dayInfo.label)}</h2><span class="day-meta">${esc(dayInfo.venue)}</span></div>`
+        : "";
+
+      htmlParts.push(`
+        <section class="card day-section">
+          ${dayHeaderHtml}
+          <div class="slot-list">${rowsHtml}</div>
+        </section>
+      `);
+    }
+
+    container.innerHTML = htmlParts.length
+      ? htmlParts.join("")
+      : `<div class="card" style="padding:24px;text-align:center;color:var(--text-muted)">No shifts match your search.</div>`;
+
+    const notesList = document.getElementById("operational-notes-list");
+    notesList.innerHTML = (state.data.notes || []).map((n) => `<li>${esc(n)}</li>`).join("");
+  }
+
+  function renderMyShiftsTab() {
+    const stats = computeVolunteerStats(state.data);
+    const quota = getQuotaBadges();
+    const chipContainer = document.getElementById("sv-chip-selector");
+    const titleEl = document.getElementById("my-shifts-title");
+    const subEl = document.getElementById("my-shifts-subtitle");
+    const icsBtn = document.getElementById("export-ics-btn");
+    const content = document.getElementById("my-shifts-content");
+
+    const person = stats.find((s) => s.name === state.selectedSV);
+    if (!person) {
+      titleEl.textContent = "Choose Your Name";
+      subEl.classList.remove("hidden");
+      subEl.textContent = "Select your name to view your assigned shifts and download a calendar file (.ics).";
+      chipContainer.classList.remove("hidden");
+      chipContainer.innerHTML = stats
+        .map((s) => `<button type="button" class="sv-select-btn" data-select-sv="${esc(s.name)}">${esc(s.name)} (${s.count}/${quota} · ${formatHours(s.total)})</button>`)
+        .join("");
+      icsBtn.disabled = true;
+      content.innerHTML = `<div class="card" style="padding:24px;text-align:center;color:var(--text-muted)">Select your name above to see all your shifts across Dec 1–4.</div>`;
+      return;
+    }
+
+    // Selected: display ONLY the volunteer's name and the Download .ics button
+    titleEl.textContent = person.name;
+    subEl.classList.add("hidden");
+    subEl.textContent = "";
+    chipContainer.classList.add("hidden");
+    chipContainer.innerHTML = "";
+    icsBtn.disabled = false;
+
+    const kpiHtml = `
+      <div class="kpi-row">
+        <div class="kpi-card">
+          <div class="kpi-label">Shifts Placed</div>
+          <div class="kpi-value">${person.count} / ${quota}</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Remaining Badges</div>
+          <div class="kpi-value">${Math.max(0, quota - person.count)}</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Total Hours</div>
+          <div class="kpi-value">${formatHours(person.total)}</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Days Active</div>
+          <div class="kpi-value">${Object.values(person.byDay).filter((h) => h > 0).length} / 4</div>
+        </div>
+      </div>
+    `;
+
+    const dayCardsHtml = DAYS_META.map((dayInfo) => {
+      const dayShifts = person.shifts
+        .filter((item) => item.slot.date === dayInfo.date)
+        .sort((a, b) => a.slot.start.localeCompare(b.slot.start));
+      const dayHours = dayShifts.reduce((sum, item) => sum + Number(item.slot.duration || 0), 0);
+
+      const rowsHtml = dayShifts.length
+        ? dayShifts.map(({ slot, lane }) => {
+            const teammates = [];
+            getSlotLanes(slot).forEach((ln) => {
+              (ln.assigned || []).forEach((n) => {
+                if (n !== person.name) teammates.push(`${n} (${ln.label})`);
+              });
+            });
+            return `
+              <div class="my-shift-row">
+                <div class="slot-time-col">
+                  <span class="slot-time">${esc(slot.start)}–${esc(slot.end)}</span>
+                  <span class="slot-dur">${formatHours(slot.duration)}</span>
+                </div>
+                <div class="slot-info-col">
+                  <div class="slot-title">${esc(slot.title)}</div>
+                  <div class="slot-subline">
+                    <span class="sv-chip lane-${esc(lane.color || "room")}" style="cursor:default;">${esc(lane.label)}</span>
+                    ${slot.room && slot.room !== "—" ? `<span>${esc(slot.room)}</span>` : ""}
+                  </div>
+                </div>
+                <div class="my-shift-teammates">
+                  <span class="teammates-label">With you</span>
+                  <span class="teammates-list">${teammates.length ? esc(teammates.join(", ")) : "No teammates yet"}</span>
+                </div>
+              </div>
+            `;
+          }).join("")
+        : `<div class="my-shift-empty">No shifts scheduled on this day.</div>`;
+
+      return `
+        <section class="card day-section">
+          <div class="day-header">
+            <h2>${esc(dayInfo.label)}</h2>
+            <span class="day-meta num">${dayShifts.length} ${dayShifts.length === 1 ? "shift" : "shifts"} · ${formatHours(dayHours)}</span>
+          </div>
+          <div class="slot-list">${rowsHtml}</div>
+        </section>
+      `;
+    }).join("");
+
+    content.innerHTML = `${kpiHtml}<div class="schedule-days-container">${dayCardsHtml}</div>`;
+  }
+
+  function renderFairnessTab() {
+    const stats = computeVolunteerStats(state.data);
+    const quota = getQuotaBadges();
+    const slots = state.data.slots || [];
+
+    const alerts = [];
+    slots.forEach((s) => {
+      const dups = getDuplicateNames(s);
+      if (dups.size > 0) {
+        alerts.push(`Duplicate assignment in ${s.dayLabel} ${s.start}-${s.end} (${s.title}): ${[...dups].join(", ")}`);
+      }
+    });
+
+    const badge = document.getElementById("audit-badge");
+    if (alerts.length > 0) {
+      badge.textContent = String(alerts.length);
+      badge.classList.remove("hidden");
+    } else {
+      badge.classList.add("hidden");
+    }
+
+    const alertsBox = document.getElementById("audit-alerts-box");
+    if (alerts.length > 0) {
+      alertsBox.classList.remove("hidden");
+      alertsBox.innerHTML = `<strong>Schedule Warnings (${alerts.length}):</strong><ul class="notes-list" style="margin-top:6px;">${alerts.map((a) => `<li>${esc(a)}</li>`).join("")}</ul>`;
+    } else {
+      alertsBox.classList.add("hidden");
+      alertsBox.innerHTML = "";
+    }
+
+    const tbody = document.getElementById("fairness-tbody");
+    tbody.innerHTML = stats
+      .slice()
+      .sort((a, b) => b.total - a.total || a.name.localeCompare(b.name))
+      .map((s) => {
+        const rem = Math.max(0, quota - s.count);
+        return `
+          <tr>
+            <td><strong><button type="button" class="btn-ghost" style="height:auto;padding:0;font-weight:600;color:var(--text);" data-jump-sv="${esc(s.name)}">${esc(s.name)}</button></strong></td>
+            <td>${s.count} / ${quota}</td>
+            <td><span class="cap-pill ${rem === 0 ? "cap-ok" : "cap-open"}">${rem === 0 ? "Done" : `${rem} left`}</span></td>
+            <td><strong>${formatHours(s.total)}</strong></td>
+            <td>${s.byDay["2026-12-01"]}h</td>
+            <td>${s.byDay["2026-12-02"]}h</td>
+            <td>${s.byDay["2026-12-03"]}h</td>
+            <td>${s.byDay["2026-12-04"]}h</td>
+          </tr>
+        `;
+      }).join("");
+  }
+
+  function updateAdminQuotaSummaryFromInputs() {
+    const summaryEl = document.getElementById("admin-quota-summary");
+    if (!summaryEl || !state.data) return;
+    const inputs = document.querySelectorAll('#admin-cap-tbody input[data-field="req"]');
+    let totalSeats = 0;
+    inputs.forEach((inp) => {
+      totalSeats += Number(inp.value || 0);
+    });
+    const volCount = state.data.volunteers?.length || 11;
+    const exact = totalSeats % volCount === 0;
+    const perPerson = totalSeats / volCount;
+    summaryEl.textContent = exact
+      ? `Total Open Seats: ${totalSeats} ÷ ${volCount} volunteers = ${perPerson} badges each (Exact match)`
+      : `Total Open Seats: ${totalSeats} ÷ ${volCount} volunteers = ${perPerson.toFixed(2)} each (${totalSeats % volCount} uneven)`;
+  }
+
+  function renderAdminTab() {
+    const lockCard = document.getElementById("admin-lock-card");
+    const consoleEl = document.getElementById("admin-console");
+    if (!state.adminUnlocked) {
+      lockCard.classList.remove("hidden");
+      consoleEl.classList.add("hidden");
+      return;
+    }
+
+    lockCard.classList.add("hidden");
+    consoleEl.classList.remove("hidden");
+
+    const tbody = document.getElementById("admin-cap-tbody");
+    const slots = state.data?.slots || [];
+    const rowsHtml = [];
+    slots.forEach((s) => {
+      const lanes = s.lanes || [];
+      lanes.forEach((ln, idx) => {
+        rowsHtml.push(`
+          <tr data-admin-slot="${esc(s.id)}" data-admin-lane="${esc(ln.id)}">
+            <td>
+              ${idx === 0 ? `<div style="font-weight:600;">${esc(s.dayLabel)}</div><div class="num" style="font-size:0.78rem;color:var(--text-muted);">${esc(s.start)}–${esc(s.end)}</div>` : `<span style="color:var(--text-muted);font-size:0.76rem;">↳ ${esc(s.start)}–${esc(s.end)}</span>`}
+            </td>
+            <td style="min-width:180px;max-width:240px;">${idx === 0 ? esc(s.title) : ""}</td>
+            <td>
+              <input class="lane-label-input" style="width:100%;min-width:210px;" type="text" data-field="label" value="${esc(ln.label)}" />
+            </td>
+            <td>
+              <input class="lane-req-input" type="number" min="0" max="6" data-field="req" value="${Number(ln.req || 0)}" />
+            </td>
+          </tr>
+        `);
+      });
+    });
+    tbody.innerHTML = rowsHtml.join("");
+
+    updateAdminQuotaSummaryFromInputs();
+
+    document.getElementById("input-apps-script").value = getApiUrl();
+    document.getElementById("input-sheet-url").value = getSheetUrl();
+
+    const sheetBtn = document.getElementById("open-sheet-btn");
+    sheetBtn.disabled = !getSheetUrl();
+
+    const base = window.location.origin + window.location.pathname;
+    const api = getApiUrl();
+    const listEl = document.getElementById("share-links-list");
+    const vols = (state.data && state.data.volunteers) || [];
+    listEl.innerHTML = vols.map((v) => {
+      const params = new URLSearchParams();
+      params.set("sv", v.name);
+      if (api) params.set("api", api);
+      const url = `${base}?${params.toString()}`;
+      return `
+        <div class="share-link-row">
+          <span><strong>${esc(v.name)}</strong></span>
+          <button type="button" class="btn btn-secondary btn-sm" data-copy-url="${esc(url)}">Copy Link</button>
+        </div>
+      `;
+    }).join("");
+  }
+
+  function populateVolunteerSelects() {
+    const select = document.getElementById("quick-sv-select");
+    const vols = (state.data && state.data.volunteers) || [];
+    const current = state.selectedSV;
+    select.innerHTML = `<option value="">All Volunteers (${vols.length})</option>` +
+      vols.map((v) => `<option value="${esc(v.name)}">${esc(v.name)}</option>`).join("");
+    if (current && vols.some((v) => v.name === current)) {
+      select.value = current;
+    }
+  }
+
+  function renderAll() {
+    if (!state.data) return;
+    renderSyncStatus();
+    renderNavActiveState();
+    renderVolunteerPool();
+    renderScheduleTab();
+    renderMyShiftsTab();
+    renderFairnessTab();
+    renderAdminTab();
+  }
+
+  // ---------- Calendar Export (.ics) ----------
+  function downloadPersonalIcs(name) {
+    const stats = computeVolunteerStats(state.data);
+    const person = stats.find((s) => s.name === name);
+    if (!person || !person.shifts.length) {
+      showToast("No shifts assigned yet to export.");
+      return;
+    }
+
+    const toUtcStamp = (dateStr, timeStr) => {
+      return dateStr.replace(/-/g, "") + "T" + timeStr.replace(":", "") + "00Z";
+    };
+
+    const lines = [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "PRODID:-//MUM 2026//Student Volunteers Schedule//EN",
+      "CALSCALE:GREGORIAN",
+      "METHOD:PUBLISH",
+    ];
+
+    person.shifts.forEach(({ slot, lane }) => {
+      lines.push(
+        "BEGIN:VEVENT",
+        `UID:${slot.id}-${lane.id}-${name.replace(/\s+/g, "_")}@mum2026.sv`,
+        `DTSTAMP:${toUtcStamp(slot.date, slot.start)}`,
+        `DTSTART:${toUtcStamp(slot.date, slot.start)}`,
+        `DTEND:${toUtcStamp(slot.date, slot.end)}`,
+        `SUMMARY:[MUM2026 SV] ${lane.label} - ${slot.title}`,
+        `LOCATION:${slot.room}`,
+        `DESCRIPTION:Role: ${lane.label}\\nSession: ${slot.title}`,
+        "BEGIN:VALARM",
+        "TRIGGER:-PT10M",
+        "ACTION:DISPLAY",
+        "DESCRIPTION:MUM 2026 Volunteer Shift starts in 10 minutes",
+        "END:VALARM",
+        "END:VEVENT"
+      );
+    });
+
+    lines.push("END:VCALENDAR");
+    const blob = new Blob([lines.join("\r\n")], { type: "text/calendar;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `MUM2026_SV_${name.replace(/\s+/g, "_")}.ics`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(a.href);
+  }
+
+  // ---------- Interactions & Drag-and-Drop ----------
+  function selectDay(day) {
+    state.activeView = "schedule";
+    state.dayFilter = day;
+    renderNavActiveState();
+    renderScheduleTab();
+  }
+
+  function selectView(viewName) {
+    state.activeView = viewName;
+    renderNavActiveState();
+    if (viewName === "admin") renderAdminTab();
+  }
+
+  function selectVolunteer(name, openMyShifts = false) {
+    state.selectedSV = name;
+    if (name) localStorage.setItem(STORAGE_SV_KEY, name);
+    else localStorage.removeItem(STORAGE_SV_KEY);
+
+    const select = document.getElementById("quick-sv-select");
+    if (select) select.value = name;
+    if (openMyShifts) state.activeView = "my-shifts";
+    renderNavActiveState();
+    renderScheduleTab();
+    renderMyShiftsTab();
+  }
+
+  function applyTheme(theme) {
+    document.documentElement.setAttribute("data-theme", theme);
+    localStorage.setItem(STORAGE_THEME_KEY, theme);
+    const moon = document.getElementById("theme-icon-moon");
+    const sun = document.getElementById("theme-icon-sun");
+    if (theme === "dark") {
+      moon.classList.add("hidden");
+      sun.classList.remove("hidden");
+    } else {
+      moon.classList.remove("hidden");
+      sun.classList.add("hidden");
+    }
+  }
+
+  function bindEvents() {
+    document.getElementById("day-filter-pills").addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-day-tab]");
+      if (btn) selectDay(btn.dataset.dayTab);
+    });
+
+    document.querySelector(".view-tabs").addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-view-tab]");
+      if (btn) selectView(btn.dataset.viewTab);
+    });
+
+    document.getElementById("schedule-search").addEventListener("input", (e) => {
+      state.searchQuery = e.target.value;
+      renderScheduleTab();
+    });
+
+    document.getElementById("quick-sv-select").addEventListener("change", (e) => {
+      const val = e.target.value;
+      if (val) {
+        selectVolunteer(val, true);
+      } else {
+        selectVolunteer("", false);
+        selectView("schedule");
+      }
+    });
+
+    document.getElementById("refresh-btn").addEventListener("click", () => {
+      loadScheduleData(true);
+    });
+
+    document.getElementById("theme-toggle").addEventListener("click", () => {
+      const current = document.documentElement.getAttribute("data-theme") || "light";
+      applyTheme(current === "dark" ? "light" : "dark");
+    });
+
+    document.getElementById("open-admin-btn").addEventListener("click", () => {
+      selectView("admin");
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    });
+
+    document.getElementById("admin-back-btn").addEventListener("click", () => {
+      selectView("schedule");
+    });
+
+    document.getElementById("admin-lock-btn").addEventListener("click", () => {
+      state.adminUnlocked = false;
+      sessionStorage.removeItem(SESSION_ADMIN_KEY);
+      renderAdminTab();
+      showToast("Organizer Admin locked.");
+    });
+
+    document.getElementById("admin-unlock-form").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const input = document.getElementById("admin-passcode-input");
+      const errEl = document.getElementById("admin-lock-error");
+      if (input.value === getAdminPasscode()) {
+        state.adminUnlocked = true;
+        sessionStorage.setItem(SESSION_ADMIN_KEY, "1");
+        input.value = "";
+        errEl.textContent = "";
+        renderAdminTab();
+      } else {
+        errEl.textContent = "Incorrect passcode.";
+        errEl.style.color = "var(--err-text)";
+      }
+    });
+
+    document.getElementById("admin-cap-tbody").addEventListener("input", () => {
+      updateAdminQuotaSummaryFromInputs();
+    });
+
+    document.getElementById("admin-save-capacities-btn").addEventListener("click", async () => {
+      const rows = document.querySelectorAll("#admin-cap-tbody tr[data-admin-slot]");
+      const laneConfigs = [];
+      rows.forEach((tr) => {
+        const slotId = tr.dataset.adminSlot;
+        const laneId = tr.dataset.adminLane;
+        const { lane } = findLane(slotId, laneId);
+        if (!lane) return;
+        const label = tr.querySelector('[data-field="label"]').value.trim();
+        const req = Math.max(0, Math.min(6, Number(tr.querySelector('[data-field="req"]').value || 0)));
+        lane.label = label || lane.label;
+        lane.req = req;
+        laneConfigs.push({ slotId, laneId, label: lane.label, req: lane.req });
+      });
+
+      const ok = await syncLaneConfigsToServer(laneConfigs);
+      renderAll();
+      const fb = document.getElementById("admin-cap-feedback");
+      fb.textContent = ok
+        ? "Headcounts & task names saved!"
+        : "Saved locally; check Google Sheets sync settings.";
+      fb.style.color = ok ? "var(--ok-text)" : "var(--warn-text)";
+      showToast("Slot headcounts updated.");
+    });
+
+    // Click handlers (remove chip, My Shifts picker, copy URL — NO tap-to-assign!)
+    document.addEventListener("click", (e) => {
+      const removeBtn = e.target.closest("[data-remove-sv]");
+      if (removeBtn) {
+        e.stopPropagation();
+        removeVolunteerFromLane(
+          removeBtn.dataset.removeSv,
+          removeBtn.dataset.slotId,
+          removeBtn.dataset.laneId
+        );
+        return;
+      }
+
+      const jumpBtn = e.target.closest("[data-jump-sv]");
+      if (jumpBtn) {
+        selectVolunteer(jumpBtn.dataset.jumpSv, true);
+        return;
+      }
+
+      const selBtn = e.target.closest("[data-select-sv]");
+      if (selBtn) {
+        selectVolunteer(selBtn.dataset.selectSv, false);
+        return;
+      }
+
+      const copyBtn = e.target.closest("[data-copy-url]");
+      if (copyBtn) {
+        navigator.clipboard.writeText(copyBtn.dataset.copyUrl).then(() => {
+          const orig = copyBtn.textContent;
+          copyBtn.textContent = "Copied!";
+          setTimeout(() => { copyBtn.textContent = orig; }, 1400);
+        });
+      }
+    });
+
+    // Pure HTML5 Drag & Drop
+    document.addEventListener("dragstart", (e) => {
+      const poolBadge = e.target.closest("[data-pool-sv]");
+      if (poolBadge) {
+        if (poolBadge.getAttribute("draggable") !== "true") {
+          e.preventDefault();
+          return;
+        }
+        e.dataTransfer.effectAllowed = "copyMove";
+        e.dataTransfer.setData("text/plain", JSON.stringify({
+          name: poolBadge.dataset.poolSv,
+          fromSlotId: "",
+          fromLaneId: "",
+        }));
+        return;
+      }
+      const chip = e.target.closest("[data-chip-sv]");
+      if (chip) {
+        e.dataTransfer.effectAllowed = "move";
+        e.dataTransfer.setData("text/plain", JSON.stringify({
+          name: chip.dataset.chipSv,
+          fromSlotId: chip.dataset.slotId,
+          fromLaneId: chip.dataset.laneId,
+        }));
+      }
+    });
+
+    document.addEventListener("dragover", (e) => {
+      const zone = e.target.closest("[data-drop-slot]");
+      if (zone) {
+        e.preventDefault();
+        zone.classList.add("drag-over");
+        return;
+      }
+      const poolZone = e.target.closest("#pool-drop-zone");
+      if (poolZone) {
+        e.preventDefault();
+        poolZone.classList.add("drag-over");
+      }
+    });
+
+    document.addEventListener("dragleave", (e) => {
+      const zone = e.target.closest("[data-drop-slot]");
+      if (zone && !zone.contains(e.relatedTarget)) {
+        zone.classList.remove("drag-over");
+      }
+      const poolZone = e.target.closest("#pool-drop-zone");
+      if (poolZone && !poolZone.contains(e.relatedTarget)) {
+        poolZone.classList.remove("drag-over");
+      }
+    });
+
+    document.addEventListener("drop", (e) => {
+      const zone = e.target.closest("[data-drop-slot]");
+      if (zone) {
+        e.preventDefault();
+        zone.classList.remove("drag-over");
+        try {
+          const payload = JSON.parse(e.dataTransfer.getData("text/plain"));
+          if (payload && payload.name) {
+            assignVolunteerToLane(
+              payload.name,
+              zone.dataset.dropSlot,
+              zone.dataset.dropLane,
+              payload.fromSlotId || "",
+              payload.fromLaneId || ""
+            );
+          }
+        } catch (err) {
+          console.warn("Drop parse error:", err);
+        }
+        return;
+      }
+
+      const poolZone = e.target.closest("#pool-drop-zone");
+      if (poolZone) {
+        e.preventDefault();
+        poolZone.classList.remove("drag-over");
+        try {
+          const payload = JSON.parse(e.dataTransfer.getData("text/plain"));
+          if (payload && payload.name && payload.fromSlotId && payload.fromLaneId) {
+            removeVolunteerFromLane(payload.name, payload.fromSlotId, payload.fromLaneId);
+            showToast(`${payload.name} returned to pool.`);
+          }
+        } catch (err) {
+          console.warn("Pool drop parse error:", err);
+        }
+      }
+    });
+
+    document.getElementById("export-ics-btn").addEventListener("click", () => {
+      if (state.selectedSV) downloadPersonalIcs(state.selectedSV);
+    });
+
+    document.getElementById("sync-config-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const apiVal = document.getElementById("input-apps-script").value.trim();
+      const sheetVal = document.getElementById("input-sheet-url").value.trim();
+      const feedback = document.getElementById("sync-test-feedback");
+
+      if (apiVal) localStorage.setItem(STORAGE_API_KEY, apiVal);
+      else localStorage.removeItem(STORAGE_API_KEY);
+
+      if (sheetVal) localStorage.setItem(STORAGE_SHEET_KEY, sheetVal);
+      else localStorage.removeItem(STORAGE_SHEET_KEY);
+
+      feedback.textContent = "Testing live connection...";
+      await loadScheduleData(true);
+      if (state.sourceMode === "live") {
+        feedback.textContent = "Connected! Live Google Sheets read & write active.";
+        feedback.style.color = "var(--ok-text)";
+      } else if (!apiVal) {
+        feedback.textContent = "Saved empty URL; using local draft mode.";
+        feedback.style.color = "var(--text-muted)";
+      } else {
+        feedback.textContent = "Could not reach that Apps Script URL. Verify deployment is set to 'Anyone'.";
+        feedback.style.color = "var(--err-text)";
+      }
+    });
+
+    document.getElementById("open-sheet-btn").addEventListener("click", () => {
+      const url = getSheetUrl();
+      if (url) window.open(url, "_blank", "noopener,noreferrer");
+    });
+
+    document.getElementById("copy-sync-url-btn").addEventListener("click", () => {
+      const api = getApiUrl();
+      const url = api
+        ? `${window.location.origin}${window.location.pathname}?api=${encodeURIComponent(api)}`
+        : window.location.href;
+      navigator.clipboard.writeText(url).then(() => {
+        const feedback = document.getElementById("sync-test-feedback");
+        feedback.textContent = "Shareable dashboard URL copied to clipboard!";
+        feedback.style.color = "var(--ok-text)";
+      });
+    });
+
+    document.getElementById("reset-sync-btn").addEventListener("click", () => {
+      localStorage.removeItem(STORAGE_API_KEY);
+      localStorage.removeItem(STORAGE_SHEET_KEY);
+      document.getElementById("sync-test-feedback").textContent = "Browser overrides cleared; reverted to config.js.";
+      loadScheduleData(true);
+    });
+
+    const pinBtn = document.getElementById("pin-pool-btn");
+    const poolCard = document.getElementById("pool-drop-zone");
+    if (pinBtn && poolCard) {
+      pinBtn.addEventListener("click", () => {
+        const pinned = poolCard.classList.toggle("is-pinned");
+        pinBtn.classList.toggle("active", pinned);
+        pinBtn.setAttribute("aria-pressed", String(pinned));
+        pinBtn.textContent = pinned ? "Pinned" : "Pin Pool";
+        updateStickyPoolState();
+      });
+    }
+
+    window.addEventListener("scroll", updateStickyPoolState, { passive: true });
+    window.addEventListener("resize", updateStickyPoolState, { passive: true });
+  }
+
+  function updateStickyPoolState() {
+    const topbar = document.querySelector(".topbar");
+    const pool = document.getElementById("pool-drop-zone");
+    const sentinel = document.getElementById("pool-sentinel");
+    const isMobile = window.matchMedia("(max-width: 768px)").matches;
+    const topbarH = !isMobile && topbar ? topbar.offsetHeight : 0;
+    document.documentElement.style.setProperty("--topbar-h", `${topbar ? topbar.offsetHeight : 61}px`);
+    if (pool && sentinel) {
+      const isPinned = pool.classList.contains("is-pinned");
+      const rect = sentinel.getBoundingClientRect();
+      pool.classList.toggle("is-stuck", isPinned && rect.top < topbarH + 8);
+    }
+  }
+
+  function init() {
+    const savedTheme = localStorage.getItem(STORAGE_THEME_KEY) || "light";
+    applyTheme(savedTheme);
+
+    const today = getGlasgowDate();
+    if (DAYS_META.some((d) => d.date === today)) {
+      state.dayFilter = today;
+    }
+
+    const params = new URLSearchParams(window.location.search);
+    const paramSv = params.get("sv");
+    const savedSv = localStorage.getItem(STORAGE_SV_KEY);
+    if (params.get("admin") === "1") {
+      state.activeView = "admin";
+    } else if (paramSv) {
+      state.selectedSV = paramSv;
+      state.activeView = "my-shifts";
+    } else if (savedSv) {
+      state.selectedSV = savedSv;
+    }
+
+    bindEvents();
+    updateStickyPoolState();
+    renderNavActiveState();
+    loadScheduleData(false);
+
+    const intervalSec = Number(CFG.REFRESH_INTERVAL_SECONDS || 45);
+    if (intervalSec > 0) {
+      state.refreshTimer = setInterval(() => {
+        if (getApiUrl()) loadScheduleData(false);
+      }, intervalSec * 1000);
+    }
+  }
+
+  document.addEventListener("DOMContentLoaded", init);
+})();

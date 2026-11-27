@@ -1,0 +1,13 @@
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+
+# Legacy/outdated draft schedule PDF (replaced by official MUM 2026 program)
+Shift MUM2026 - Schedule.pdf
+
+# OS & editor clutter
+.DS_Store
+Thumbs.db
+*.tmp
+.vscode/
