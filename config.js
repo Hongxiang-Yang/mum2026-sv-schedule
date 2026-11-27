@@ -16,7 +16,7 @@ window.MUM_CONFIG = {
   ADMIN_PASSCODE: "mum2026",
 
   // Auto-refresh interval when connected to Google Sheets (in seconds)
-  REFRESH_INTERVAL_SECONDS: 45,
+  REFRESH_INTERVAL_SECONDS: 15,
 
   // Local fallback snapshot inside the GitHub Pages repo
   FALLBACK_JSON_URL: "./data/schedule.json",

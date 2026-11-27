@@ -4,10 +4,10 @@ A mobile-friendly, Apple-inspired volunteer self-signup and scheduling dashboard
 
 ## Key Features
 
-- **Equal-Badge Self-Signup Pool (Drag-Only)**: All 11 student volunteers start at the top with **9 equal shift badges** (`99` total open seats across Dec 1–4 ≈ `11.5h` average per volunteer). Volunteers drag their name badge from the top pool directly into open schedule slots (or drag placed badges between lanes or back to the pool).
-- **Task-Specific Lanes**: Each session displays its actual tasks (`Registration`, `Coffee Break Help`, `Poster & Demo Support`, `Session & Photo Support`, `Keynote Hall Support`, `Workshop & DC Support`), while Lunch and social blocks render cleanly as `—`.
-- **Organizer Admin Page (Hongxiang & Lucas Only)**: Passcode-protected Admin console (`Organizer Admin` in the footer, default passcode `mum2026` configurable in `config.js` and Google Sheet `Config` tab) to edit required headcounts and task names per slot, manage Google Sheets sync, and copy volunteer personal links.
-- **Live Two-Way Google Sheets Sync**: Both `doGet` and `doPost` are supported in [`google-apps-script/Code.gs`](./google-apps-script/Code.gs) with `LockService`.
+- **Equal-Badge Self-Signup Pool (Drag-Only)**: All 11 student volunteers start at the top with **9 equal shift badges** (`99` total open seats across Dec 1–4 = `131.0h` total / `11.9h` average per volunteer). Volunteers drag their name badge from the top pool directly into open schedule slots (or drag placed badges between lanes or back to the pool).
+- **Task-Specific Lanes**: Each session displays its actual tasks (`Registration`, `Coffee Break Help`, `ARC 237ABC · Poster Support`, `XR Lab · Demo Support`, `ARC 224 · DC`, specific Tuesday workshops, `Session & Photo Support`, `Keynote Hall Support`, `Quick Response`), while Lunch and social blocks render cleanly as `—`.
+- **Organizer Admin Page (Hongxiang & Lucas Only)**: Passcode-protected Admin console (`Organizer Admin` in the footer, default passcode `mum2026` configurable in `config.js` and Google Sheet `Config` tab) with a **Schedule Lock** switch (to prevent early drags before bidding opens or freeze changes afterward), required headcounts & task name editor, Google Sheets sync config, and volunteer personal links.
+- **Live Two-Way Google Sheets Sync**: Atomic `claim_lane`, `release_lane`, `move_lane`, and `set_schedule_lock` actions in [`google-apps-script/Code.gs`](./google-apps-script/Code.gs) with `LockService` conflict detection and instant post-drag board refresh.
 - **My Shifts & `.ics` Calendar Export**: Each volunteer can filter their personal shifts (`?sv=Name`) and download an `.ics` file with 10-minute reminders.
 
 ---

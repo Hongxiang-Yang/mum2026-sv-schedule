@@ -18,8 +18,10 @@
 
   const state = {
     data: null,
-    sourceMode: "draft", // live | draft | error
+    sourceMode: "draft", // live | draft | error | loading
     lastSyncedAt: null,
+    syncingCount: 0,
+    pendingLaneKey: "",
     activeView: "schedule", // schedule | my-shifts | fairness | admin
     dayFilter: "2026-12-01",
     searchQuery: "",
@@ -28,6 +30,18 @@
     toastTimer: null,
     refreshTimer: null,
   };
+
+  function isScheduleLocked() {
+    return Boolean(state.data && state.data.conference && state.data.conference.locked);
+  }
+
+  function isBoardBusy() {
+    return state.sourceMode === "loading" || state.syncingCount > 0;
+  }
+
+  function isDragAllowed() {
+    return Boolean(state.data && !isScheduleLocked() && !isBoardBusy());
+  }
 
   function esc(str) {
     return String(str ?? "")
@@ -200,34 +214,75 @@
     return data;
   }
 
-  async function syncLaneToServer(slot, lane) {
+  async function postApiAction(payloadBody) {
+    const apiUrl = getApiUrl();
+    if (!apiUrl) return null;
+    const res = await fetch(apiUrl, {
+      method: "POST",
+      headers: { "Content-Type": "text/plain;charset=utf-8" },
+      body: JSON.stringify(payloadBody),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return await res.json();
+  }
+
+  async function syncMutation(actionPayload, laneKey = "", fallbackUpdatePayload = null) {
     saveLocalDraft();
     const apiUrl = getApiUrl();
-    if (!apiUrl) return;
+    if (!apiUrl) return true;
+
+    const savedScrollY = window.scrollY;
+    state.syncingCount += 1;
+    state.pendingLaneKey = laneKey;
+    renderSyncStatus();
+    if (state.activeView === "schedule" && laneKey) {
+      const targetZone = document.querySelector(
+        `[data-drop-slot="${CSS.escape(actionPayload.slotId || "")}"][data-drop-lane="${CSS.escape(actionPayload.laneId || "")}"]`
+      );
+      if (targetZone) targetZone.classList.add("is-syncing");
+    }
+
     try {
-      const res = await fetch(apiUrl, {
-        method: "POST",
-        headers: { "Content-Type": "text/plain;charset=utf-8" },
-        body: JSON.stringify({
-          action: "update_lane",
-          slotId: slot.id,
-          laneId: lane.id,
-          assigned: lane.assigned,
-        }),
-      });
-      const json = await res.json();
-      if (json && json.ok && Array.isArray(json.slots)) {
+      let json = await postApiAction(actionPayload);
+
+      // Graceful compatibility if user hasn't re-deployed the updated Code.gs yet
+      if (json && !json.ok && json.error === "Unsupported action") {
+        if (fallbackUpdatePayload) {
+          json = await postApiAction(fallbackUpdatePayload);
+        } else {
+          showToast("Please update & deploy new Code.gs version in Apps Script to enable this feature.");
+          await loadScheduleData(false);
+          return false;
+        }
+      }
+
+      if (json && Array.isArray(json.slots)) {
         state.data = json;
         state.sourceMode = "live";
         state.lastSyncedAt = new Date();
-        renderAll();
-      } else if (json && json.error) {
+        if (!json.ok && json.error) {
+          showToast(json.error);
+        }
+        return Boolean(json.ok);
+      }
+
+      if (json && json.error) {
         showToast(`Sync error: ${json.error}`);
       }
+      return false;
     } catch (err) {
-      console.warn("Failed to sync lane to Google Sheets:", err);
+      console.warn("Failed to sync mutation to Google Sheets:", err);
       state.sourceMode = "error";
-      renderSyncStatus();
+      showToast("Sync interrupted — refreshing live sheet...");
+      await loadScheduleData(false);
+      return false;
+    } finally {
+      state.syncingCount = Math.max(0, state.syncingCount - 1);
+      state.pendingLaneKey = "";
+      renderAll({ fromSync: true });
+      if (Math.abs(window.scrollY - savedScrollY) > 8) {
+        window.scrollTo({ top: savedScrollY, behavior: "instant" });
+      }
     }
   }
 
@@ -235,22 +290,18 @@
     saveLocalDraft();
     const apiUrl = getApiUrl();
     if (!apiUrl) return true;
+    state.syncingCount += 1;
+    renderSyncStatus();
     try {
-      const res = await fetch(apiUrl, {
-        method: "POST",
-        headers: { "Content-Type": "text/plain;charset=utf-8" },
-        body: JSON.stringify({
-          action: "update_lane_configs",
-          adminPasscode: getAdminPasscode(),
-          laneConfigs,
-        }),
+      const json = await postApiAction({
+        action: "update_lane_configs",
+        adminPasscode: getAdminPasscode(),
+        laneConfigs,
       });
-      const json = await res.json();
       if (json && json.ok && Array.isArray(json.slots)) {
         state.data = json;
         state.sourceMode = "live";
         state.lastSyncedAt = new Date();
-        renderAll();
         return true;
       }
       if (json && json.error) showToast(`Sync error: ${json.error}`);
@@ -260,6 +311,50 @@
       state.sourceMode = "error";
       renderSyncStatus();
       return false;
+    } finally {
+      state.syncingCount = Math.max(0, state.syncingCount - 1);
+      renderAll({ fromSync: true });
+    }
+  }
+
+  async function setScheduleLock(nextLocked) {
+    const apiUrl = getApiUrl();
+    if (!apiUrl) {
+      if (state.data && state.data.conference) {
+        state.data.conference.locked = Boolean(nextLocked);
+      }
+      renderAll();
+      return true;
+    }
+
+    state.syncingCount += 1;
+    renderSyncStatus();
+    try {
+      const json = await postApiAction({
+        action: "set_schedule_lock",
+        locked: Boolean(nextLocked),
+        adminPasscode: getAdminPasscode(),
+      });
+      if (json && json.ok && Array.isArray(json.slots)) {
+        state.data = json;
+        state.sourceMode = "live";
+        state.lastSyncedAt = new Date();
+        return true;
+      }
+      if (json && json.error === "Unsupported action") {
+        showToast("Please update & redeploy Code.gs (New version) in Google Apps Script to enable Schedule Lock.");
+      } else if (json && json.error) {
+        showToast(`Lock error: ${json.error}`);
+      }
+      return false;
+    } catch (err) {
+      console.warn("Failed to set schedule lock:", err);
+      state.sourceMode = "error";
+      renderSyncStatus();
+      return false;
+    } finally {
+      state.syncingCount = Math.max(0, state.syncingCount - 1);
+      renderAll();
     }
   }
 
@@ -267,50 +362,48 @@
     saveLocalDraft();
     const apiUrl = getApiUrl();
     if (!apiUrl || !state.data) return;
+    state.syncingCount += 1;
+    renderSyncStatus();
     try {
-      const res = await fetch(apiUrl, {
-        method: "POST",
-        headers: { "Content-Type": "text/plain;charset=utf-8" },
-        body: JSON.stringify({
-          action: "bulk_sync",
-          adminPasscode: getAdminPasscode(),
-          slots: state.data.slots.map((s) => ({
-            id: s.id,
-            lanes: (s.lanes || []).map((ln) => ({ id: ln.id, assigned: ln.assigned || [] })),
-          })),
-        }),
+      const json = await postApiAction({
+        action: "bulk_sync",
+        adminPasscode: getAdminPasscode(),
+        slots: state.data.slots.map((s) => ({
+          id: s.id,
+          lanes: (s.lanes || []).map((ln) => ({ id: ln.id, assigned: ln.assigned || [] })),
+        })),
       });
-      const json = await res.json();
       if (json && json.ok && Array.isArray(json.slots)) {
         state.data = json;
         state.sourceMode = "live";
         state.lastSyncedAt = new Date();
-        renderAll();
       }
     } catch (err) {
       console.warn("Bulk sync failed:", err);
       state.sourceMode = "error";
       renderSyncStatus();
+    } finally {
+      state.syncingCount = Math.max(0, state.syncingCount - 1);
+      renderAll({ fromSync: true });
     }
   }
 
   async function loadScheduleData(manual = false) {
+    if (!manual && state.syncingCount > 0) return;
+
     const refreshIcon = document.getElementById("refresh-icon");
     if (manual && refreshIcon) refreshIcon.classList.add("spin");
 
     const apiUrl = getApiUrl();
     const fallbackUrl = CFG.FALLBACK_JSON_URL || "./data/schedule.json";
 
-    // ── Phase 1: render instantly from local snapshot ──────────────────────
-    // Always load the local JSON first so the page appears immediately,
-    // then silently refresh from Apps Script in the background (SWR pattern).
-    if (!state.data || manual) {
+    // ── Phase 1: render local snapshot ONLY on initial boot before state.data exists ──
+    if (!state.data) {
       try {
         const res = await fetch(`${fallbackUrl}?_t=${Date.now()}`, { cache: "no-store" });
         if (res.ok) {
           const json = await res.json();
           if (json && Array.isArray(json.slots)) {
-            // If no live API, apply local draft edits; otherwise show clean slate
             state.data = apiUrl ? json : applyLocalDraftIfNoApi(json);
             state.sourceMode = apiUrl ? "loading" : "draft";
             state.lastSyncedAt = new Date();
@@ -321,24 +414,28 @@
       } catch (_) { /* ignore – will try live below */ }
     }
 
-    // ── Phase 2: background refresh from Google Sheets ─────────────────────
+    // ── Phase 2: fetch authoritative live snapshot from Google Sheets ──
     if (apiUrl) {
       try {
         const sep = apiUrl.includes("?") ? "&" : "?";
         const res = await fetch(`${apiUrl}${sep}_t=${Date.now()}`, { cache: "no-store" });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const json = await res.json();
-        if (json && Array.isArray(json.slots)) {
+        if (json && Array.isArray(json.slots) && state.syncingCount === 0) {
+          const savedScrollY = window.scrollY;
           state.data = json;
           state.sourceMode = "live";
           state.lastSyncedAt = new Date();
           populateVolunteerSelects();
-          renderAll();
+          renderAll({ fromSync: true });
+          if (Math.abs(window.scrollY - savedScrollY) > 8) {
+            window.scrollTo({ top: savedScrollY, behavior: "instant" });
+          }
         }
       } catch (err) {
-        console.warn("Live Apps Script fetch failed, keeping local snapshot:", err);
+        console.warn("Live Apps Script fetch failed, keeping current snapshot:", err);
         if (state.sourceMode === "loading") state.sourceMode = "error";
-        renderSyncStatus();
+        renderAll({ fromSync: true });
       }
     }
 
@@ -357,6 +454,15 @@
 
   function assignVolunteerToLane(name, slotId, laneId, fromSlotId = "", fromLaneId = "") {
     if (!state.data || !name) return;
+    if (isScheduleLocked()) {
+      showToast("Schedule is locked by organizers.");
+      return;
+    }
+    if (isBoardBusy()) {
+      showToast("Syncing live schedule — please wait a second.");
+      return;
+    }
+
     const { slot, lane } = findLane(slotId, laneId);
     if (!slot || !lane) return;
 
@@ -384,10 +490,8 @@
       return;
     }
 
-    let sourceSlot = null;
     if (isMove) {
       const foundSrc = findLane(fromSlotId, fromLaneId);
-      sourceSlot = foundSrc.slot;
       if (foundSrc.lane && Array.isArray(foundSrc.lane.assigned)) {
         const idx = foundSrc.lane.assigned.indexOf(name);
         if (idx !== -1) foundSrc.lane.assigned.splice(idx, 1);
@@ -406,22 +510,42 @@
     }
 
     renderAll();
-    if (sourceSlot) {
-      bulkSyncToServer();
+    const laneKey = `${slot.id}__${lane.id}`;
+    if (isMove) {
+      syncMutation(
+        { action: "move_lane", fromSlotId, fromLaneId, slotId, laneId, name },
+        laneKey
+      );
     } else {
-      syncLaneToServer(slot, lane);
+      syncMutation(
+        { action: "claim_lane", slotId, laneId, name },
+        laneKey,
+        { action: "update_lane", slotId: slot.id, laneId: lane.id, assigned: [...lane.assigned] }
+      );
     }
   }
 
   function removeVolunteerFromLane(name, slotId, laneId) {
     if (!state.data) return;
+    if (isScheduleLocked()) {
+      showToast("Schedule is locked by organizers.");
+      return;
+    }
+    if (isBoardBusy()) {
+      showToast("Syncing live schedule — please wait a second.");
+      return;
+    }
     const { slot, lane } = findLane(slotId, laneId);
     if (!slot || !lane || !Array.isArray(lane.assigned)) return;
     const idx = lane.assigned.indexOf(name);
     if (idx === -1) return;
     lane.assigned.splice(idx, 1);
     renderAll();
-    syncLaneToServer(slot, lane);
+    syncMutation(
+      { action: "release_lane", slotId, laneId, name },
+      `${slot.id}__${lane.id}`,
+      { action: "update_lane", slotId: slot.id, laneId: lane.id, assigned: [...lane.assigned] }
+    );
   }
 
   // Backend-only helpers (no public buttons)
@@ -529,17 +653,24 @@
     const pill = document.getElementById("sync-status-pill");
     const label = document.getElementById("sync-label");
     const footer = document.getElementById("last-updated-footer");
+    const locked = isScheduleLocked();
 
-    pill.classList.remove("live", "error", "loading");
-    if (state.sourceMode === "live") {
-      pill.classList.add("live");
-      label.textContent = "Live · Google Sheets";
-    } else if (state.sourceMode === "error") {
-      pill.classList.add("error");
-      label.textContent = "Sync Error · Draft";
+    pill.classList.remove("live", "error", "loading", "syncing", "locked");
+    if (state.syncingCount > 0) {
+      pill.classList.add("syncing");
+      label.textContent = "Syncing…";
     } else if (state.sourceMode === "loading") {
       pill.classList.add("loading");
       label.textContent = "Connecting…";
+    } else if (state.sourceMode === "error") {
+      pill.classList.add("error");
+      label.textContent = "Sync Error · Draft";
+    } else if (locked) {
+      pill.classList.add("locked");
+      label.textContent = state.sourceMode === "live" ? "Locked · Google Sheets" : "Locked · Draft";
+    } else if (state.sourceMode === "live") {
+      pill.classList.add("live");
+      label.textContent = "Live · Google Sheets";
     } else {
       label.textContent = "Local Draft";
     }
@@ -567,25 +698,44 @@
 
   function renderVolunteerPool() {
     const poolEl = document.getElementById("volunteer-token-pool");
+    const poolCard = document.getElementById("pool-drop-zone");
+    const lockPill = document.getElementById("pool-lock-pill");
     const hintEl = document.getElementById("pool-hint");
     const quota = getQuotaBadges();
     const stats = computeVolunteerStats(state.data);
+    const locked = isScheduleLocked();
+    const canDrag = isDragAllowed();
 
-    hintEl.innerHTML = `Drag your name badge from here into any open task slot below. Everyone starts with <strong>${quota}</strong> equal shift badges.`;
+    if (poolCard) poolCard.classList.toggle("is-locked", locked);
+    if (lockPill) lockPill.classList.toggle("hidden", !locked);
+
+    if (locked) {
+      hintEl.textContent = "Bidding is currently locked by organizers (view-only mode).";
+    } else if (state.sourceMode === "loading") {
+      hintEl.textContent = "Checking live shift availability and lock status…";
+    } else {
+      hintEl.innerHTML = `Drag your name badge from here into any open task slot below. Everyone starts with <strong>${quota}</strong> equal shift badges.`;
+    }
 
     poolEl.innerHTML = stats.map((v) => {
       const remaining = Math.max(0, quota - v.count);
       const isExhausted = remaining === 0;
+      const draggable = canDrag && !isExhausted;
       const cls = [
         "token-badge",
         isExhausted ? "exhausted" : "",
       ].filter(Boolean).join(" ");
 
+      let titleText = `Drag ${v.name} onto a shift below (${remaining} left)`;
+      if (locked) titleText = "Schedule is locked by organizers";
+      else if (isExhausted) titleText = `${v.name}: all ${quota} badges placed`;
+      else if (isBoardBusy()) titleText = "Syncing with Google Sheets…";
+
       return `
         <div class="${cls}"
-             draggable="${!isExhausted}"
+             draggable="${draggable}"
              data-pool-sv="${esc(v.name)}"
-             title="${isExhausted ? `${v.name}: all ${quota} badges placed` : `Drag ${v.name} onto a shift below (${remaining} left)`}">
+             title="${esc(titleText)}">
           <span>${esc(v.name)}</span>
           <span class="token-count">${isExhausted ? "Done" : remaining}</span>
           <span class="token-hours">${formatHours(v.total)}</span>
@@ -646,39 +796,51 @@
             </div>
           `;
         } else {
+          const locked = isScheduleLocked();
+          const canDrag = isDragAllowed();
           const colsClass = lanes.length === 1 ? "cols-1" : (lanes.length === 2 || lanes.length === 4) ? "cols-2" : "cols-3";
           const lanesHtml = lanes.map((lane) => {
             const list = lane.assigned || [];
             const isFull = list.length >= lane.req;
             const colorCls = `lane-${lane.color || "room"}`;
+            const isSyncingLane = state.pendingLaneKey === `${s.id}__${lane.id}`;
 
             const chips = list.map((n) => {
               const isMatch = q && n.toLowerCase().includes(q);
               const isHi = state.selectedSV && n === state.selectedSV;
               const isDup = dups.has(n);
               const extra = [isMatch || isHi ? "highlighted" : "", isDup ? "duplicate" : ""].filter(Boolean).join(" ");
+              const removeBtnHtml = locked
+                ? ""
+                : `<button type="button"
+                           class="chip-remove"
+                           data-remove-sv="${esc(n)}"
+                           data-slot-id="${esc(s.id)}"
+                           data-lane-id="${esc(lane.id)}"
+                           aria-label="Remove ${esc(n)} from ${esc(lane.label)}"
+                           title="Return badge to pool">&times;</button>`;
               return `
                 <span class="sv-chip ${colorCls} ${extra}"
-                      draggable="true"
+                      draggable="${canDrag}"
                       data-chip-sv="${esc(n)}"
                       data-slot-id="${esc(s.id)}"
                       data-lane-id="${esc(lane.id)}">
                   <span>${esc(n)}</span>
-                  <button type="button"
-                          class="chip-remove"
-                          data-remove-sv="${esc(n)}"
-                          data-slot-id="${esc(s.id)}"
-                          data-lane-id="${esc(lane.id)}"
-                          aria-label="Remove ${esc(n)} from ${esc(lane.label)}"
-                          title="Return badge to pool">&times;</button>
+                  ${removeBtnHtml}
                 </span>
               `;
             }).join("");
 
-            const hint = !isFull ? `<span class="drop-hint">Drag name here</span>` : "";
+            const hint = !isFull && !locked ? `<span class="drop-hint">Drag name here</span>` : "";
+            const zoneClasses = [
+              "lane-dropzone",
+              isFull ? "is-full" : "",
+              locked ? "is-locked" : "",
+              isSyncingLane ? "is-syncing" : "",
+            ].filter(Boolean).join(" ");
 
             return `
-              <div class="lane-dropzone ${isFull ? "is-full" : ""}"
+              <div class="${zoneClasses}"
                    data-drop-slot="${esc(s.id)}"
                    data-drop-lane="${esc(lane.id)}">
                 <div class="lane-head">
@@ -862,26 +1024,35 @@
     content.innerHTML = `${kpiHtml}<div class="schedule-days-container">${dayCardsHtml}</div>`;
   }
 
-  function renderFairnessTab() {
-    const stats = computeVolunteerStats(state.data);
-    const quota = getQuotaBadges();
-    const slots = state.data.slots || [];
-
+  function computeSlotWarnings() {
     const alerts = [];
+    const slots = (state.data && state.data.slots) || [];
     slots.forEach((s) => {
       const dups = getDuplicateNames(s);
       if (dups.size > 0) {
         alerts.push(`Duplicate assignment in ${s.dayLabel} ${s.start}-${s.end} (${s.title}): ${[...dups].join(", ")}`);
       }
     });
+    return alerts;
+  }
 
+  function updateAuditBadge() {
     const badge = document.getElementById("audit-badge");
+    if (!badge) return;
+    const alerts = computeSlotWarnings();
     if (alerts.length > 0) {
       badge.textContent = String(alerts.length);
       badge.classList.remove("hidden");
     } else {
       badge.classList.add("hidden");
     }
+    return alerts;
+  }
+
+  function renderFairnessTab() {
+    const stats = computeVolunteerStats(state.data);
+    const quota = getQuotaBadges();
+    const alerts = updateAuditBadge() || [];
 
     const alertsBox = document.getElementById("audit-alerts-box");
     if (alerts.length > 0) {
@@ -929,7 +1100,30 @@
       : `Total Open Seats: ${totalSeats} ÷ ${volCount} volunteers = ${perPerson.toFixed(2)} each (${totalSeats % volCount} uneven)`;
   }
 
-  function renderAdminTab() {
+  function renderAdminLockControl() {
+    const pillEl = document.getElementById("admin-lock-status-pill");
+    const descEl = document.getElementById("admin-lock-status-desc");
+    const btnEl = document.getElementById("admin-toggle-lock-btn");
+    if (!pillEl || !btnEl) return;
+
+    const locked = isScheduleLocked();
+    pillEl.classList.toggle("is-locked", locked);
+    pillEl.classList.toggle("is-open", !locked);
+    pillEl.textContent = locked ? "Locked (View-Only)" : "Open for Bidding";
+
+    if (descEl) {
+      descEl.textContent = locked
+        ? "Students cannot drag, move, or remove shifts right now. Click Unlock Schedule to open bidding."
+        : "Students can drag and drop their shifts. Click Lock Schedule before start or after bidding ends to freeze the table.";
+    }
+
+    btnEl.classList.remove("btn-primary", "btn-warning", "btn-success");
+    btnEl.classList.add(locked ? "btn-success" : "btn-warning");
+    btnEl.textContent = locked ? "Unlock Schedule" : "Lock Schedule";
+    btnEl.disabled = state.syncingCount > 0;
+  }
+
+  function renderAdminTab(skipTableRebuild = false) {
     const lockCard = document.getElementById("admin-lock-card");
     const consoleEl = document.getElementById("admin-console");
     if (!state.adminUnlocked) {
@@ -940,32 +1134,35 @@
 
     lockCard.classList.add("hidden");
     consoleEl.classList.remove("hidden");
+    renderAdminLockControl();
 
-    const tbody = document.getElementById("admin-cap-tbody");
-    const slots = state.data?.slots || [];
-    const rowsHtml = [];
-    slots.forEach((s) => {
-      const lanes = s.lanes || [];
-      lanes.forEach((ln, idx) => {
-        rowsHtml.push(`
-          <tr data-admin-slot="${esc(s.id)}" data-admin-lane="${esc(ln.id)}">
-            <td>
-              ${idx === 0 ? `<div style="font-weight:600;">${esc(s.dayLabel)}</div><div class="num" style="font-size:0.78rem;color:var(--text-muted);">${esc(s.start)}–${esc(s.end)}</div>` : `<span style="color:var(--text-muted);font-size:0.76rem;">↳ ${esc(s.start)}–${esc(s.end)}</span>`}
-            </td>
-            <td style="min-width:180px;max-width:240px;">${idx === 0 ? esc(s.title) : ""}</td>
-            <td>
-              <input class="lane-label-input" style="width:100%;min-width:210px;" type="text" data-field="label" value="${esc(ln.label)}" />
-            </td>
-            <td>
-              <input class="lane-req-input" type="number" min="0" max="6" data-field="req" value="${Number(ln.req || 0)}" />
-            </td>
-          </tr>
-        `);
+    if (!skipTableRebuild) {
+      const tbody = document.getElementById("admin-cap-tbody");
+      const slots = state.data?.slots || [];
+      const rowsHtml = [];
+      slots.forEach((s) => {
+        const lanes = s.lanes || [];
+        lanes.forEach((ln, idx) => {
+          rowsHtml.push(`
+            <tr data-admin-slot="${esc(s.id)}" data-admin-lane="${esc(ln.id)}">
+              <td>
+                ${idx === 0 ? `<div style="font-weight:600;">${esc(s.dayLabel)}</div><div class="num" style="font-size:0.78rem;color:var(--text-muted);">${esc(s.start)}–${esc(s.end)}</div>` : `<span style="color:var(--text-muted);font-size:0.76rem;">↳ ${esc(s.start)}–${esc(s.end)}</span>`}
+              </td>
+              <td style="min-width:180px;max-width:240px;">${idx === 0 ? esc(s.title) : ""}</td>
+              <td>
+                <input class="lane-label-input" style="width:100%;min-width:210px;" type="text" data-field="label" value="${esc(ln.label)}" />
+              </td>
+              <td>
+                <input class="lane-req-input" type="number" min="0" max="6" data-field="req" value="${Number(ln.req || 0)}" />
+              </td>
+            </tr>
+          `);
+        });
       });
-    });
-    tbody.innerHTML = rowsHtml.join("");
+      tbody.innerHTML = rowsHtml.join("");
 
-    updateAdminQuotaSummaryFromInputs();
+      updateAdminQuotaSummaryFromInputs();
+    }
 
     document.getElementById("input-apps-script").value = getApiUrl();
     document.getElementById("input-sheet-url").value = getSheetUrl();
@@ -1002,15 +1199,27 @@
     }
   }
 
-  function renderAll() {
+  function renderActiveView(opts = {}) {
+    if (!state.data) return;
+    if (state.activeView === "schedule") {
+      renderVolunteerPool();
+      renderScheduleTab();
+    } else if (state.activeView === "my-shifts") {
+      renderMyShiftsTab();
+    } else if (state.activeView === "fairness") {
+      renderFairnessTab();
+    } else if (state.activeView === "admin") {
+      const editingAdminTable = opts.fromSync && Boolean(document.querySelector("#admin-cap-tbody:focus-within"));
+      renderAdminTab(editingAdminTable);
+    }
+  }
+
+  function renderAll(opts = {}) {
     if (!state.data) return;
     renderSyncStatus();
     renderNavActiveState();
-    renderVolunteerPool();
-    renderScheduleTab();
-    renderMyShiftsTab();
-    renderFairnessTab();
-    renderAdminTab();
+    updateAuditBadge();
+    renderActiveView(opts);
   }
 
   // ---------- Calendar Export (.ics) ----------
@@ -1069,13 +1278,16 @@
     state.activeView = "schedule";
     state.dayFilter = day;
     renderNavActiveState();
-    renderScheduleTab();
+    if (state.data) {
+      renderVolunteerPool();
+      renderScheduleTab();
+    }
   }
 
   function selectView(viewName) {
     state.activeView = viewName;
     renderNavActiveState();
-    if (viewName === "admin") renderAdminTab();
+    renderActiveView();
   }
 
   function selectVolunteer(name, openMyShifts = false) {
@@ -1087,8 +1299,7 @@
     if (select) select.value = name;
     if (openMyShifts) state.activeView = "my-shifts";
     renderNavActiveState();
-    renderScheduleTab();
-    renderMyShiftsTab();
+    renderActiveView();
   }
 
   function applyTheme(theme) {
@@ -1155,6 +1366,37 @@
       renderAdminTab();
       showToast("Organizer Admin locked.");
     });
+
+    const toggleLockBtn = document.getElementById("admin-toggle-lock-btn");
+    if (toggleLockBtn) {
+      toggleLockBtn.addEventListener("click", async () => {
+        const nextLocked = !isScheduleLocked();
+        const fb = document.getElementById("admin-lock-toggle-feedback");
+        toggleLockBtn.disabled = true;
+        toggleLockBtn.textContent = nextLocked ? "Locking…" : "Unlocking…";
+        if (fb) {
+          fb.classList.remove("hidden");
+          fb.textContent = "Saving lock state to Google Sheets...";
+          fb.style.color = "var(--text-muted)";
+        }
+
+        const ok = await setScheduleLock(nextLocked);
+        if (fb) {
+          if (ok) {
+            fb.textContent = nextLocked
+              ? "Schedule is now LOCKED. Student volunteers see view-only mode."
+              : "Schedule is now OPEN. Student volunteers can drag shifts.";
+            fb.style.color = "var(--ok-text)";
+          } else {
+            fb.textContent = "Could not save lock state to Google Sheets. Check Apps Script deployment.";
+            fb.style.color = "var(--err-text)";
+          }
+        }
+        if (ok) {
+          showToast(nextLocked ? "Schedule locked (view-only for students)." : "Schedule unlocked for bidding.");
+        }
+      });
+    }
 
     document.getElementById("admin-unlock-form").addEventListener("submit", (e) => {
       e.preventDefault();
@@ -1240,7 +1482,7 @@
     document.addEventListener("dragstart", (e) => {
       const poolBadge = e.target.closest("[data-pool-sv]");
       if (poolBadge) {
-        if (poolBadge.getAttribute("draggable") !== "true") {
+        if (!isDragAllowed() || poolBadge.getAttribute("draggable") !== "true") {
           e.preventDefault();
           return;
         }
@@ -1254,6 +1496,10 @@
       }
       const chip = e.target.closest("[data-chip-sv]");
       if (chip) {
+        if (!isDragAllowed() || chip.getAttribute("draggable") !== "true") {
+          e.preventDefault();
+          return;
+        }
         e.dataTransfer.effectAllowed = "move";
         e.dataTransfer.setData("text/plain", JSON.stringify({
           name: chip.dataset.chipSv,
@@ -1264,6 +1510,7 @@
     });
 
     document.addEventListener("dragover", (e) => {
+      if (!isDragAllowed()) return;
       const zone = e.target.closest("[data-drop-slot]");
       if (zone) {
         e.preventDefault();
@@ -1293,6 +1540,10 @@
       if (zone) {
         e.preventDefault();
         zone.classList.remove("drag-over");
+        if (!isDragAllowed()) {
+          showToast(isScheduleLocked() ? "Schedule is locked by organizers." : "Syncing live schedule — please wait a second.");
+          return;
+        }
         try {
           const payload = JSON.parse(e.dataTransfer.getData("text/plain"));
           if (payload && payload.name) {
@@ -1314,6 +1565,10 @@
       if (poolZone) {
         e.preventDefault();
         poolZone.classList.remove("drag-over");
+        if (!isDragAllowed()) {
+          showToast(isScheduleLocked() ? "Schedule is locked by organizers." : "Syncing live schedule — please wait a second.");
+          return;
+        }
         try {
           const payload = JSON.parse(e.dataTransfer.getData("text/plain"));
           if (payload && payload.name && payload.fromSlotId && payload.fromLaneId) {
@@ -1436,12 +1691,20 @@
     renderNavActiveState();
     loadScheduleData(false);
 
-    const intervalSec = Number(CFG.REFRESH_INTERVAL_SECONDS || 45);
+    const intervalSec = Number(CFG.REFRESH_INTERVAL_SECONDS || 15);
     if (intervalSec > 0) {
       state.refreshTimer = setInterval(() => {
-        if (getApiUrl()) loadScheduleData(false);
+        if (getApiUrl() && document.visibilityState === "visible") loadScheduleData(false);
       }, intervalSec * 1000);
     }
+
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible" && getApiUrl() && state.lastSyncedAt) {
+        if (Date.now() - state.lastSyncedAt.getTime() > 5000) {
+          loadScheduleData(false);
+        }
+      }
+    });
   }
 
   document.addEventListener("DOMContentLoaded", init);

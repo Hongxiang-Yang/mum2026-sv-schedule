@@ -4,6 +4,7 @@
     "subtitle": "Student Volunteers Schedule",
     "timezone": "Europe/London",
     "badgesPerVolunteer": 9,
+    "locked": false,
     "dates": [
       "2026-12-01",
       "2026-12-02",
@@ -38,7 +39,7 @@
       "note": ""
     },
     {
-      "name": "Samra Zafar",
+      "name": "Lisa Reichl",
       "contact": "",
       "note": ""
     },

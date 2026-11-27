@@ -92,7 +92,10 @@
       <section class="card pool-card is-pinned" id="pool-drop-zone" aria-labelledby="pool-heading">
         <div class="pool-head">
           <div>
-            <h2 id="pool-heading">Volunteer Name Pool</h2>
+            <div class="pool-title-row">
+              <h2 id="pool-heading">Volunteer Name Pool</h2>
+              <span id="pool-lock-pill" class="lock-pill hidden">Locked · View-Only</span>
+            </div>
             <p id="pool-hint" class="muted">
               Drag your name badge from here into any open task slot below. Everyone starts with <strong>9</strong> equal shift badges.
             </p>
@@ -201,12 +204,27 @@
         <div class="card admin-header-card">
           <div>
             <h2>Organizer Admin Console</h2>
-            <p class="muted">Changes made here update all required headcounts, task column names, and badge quotas.</p>
+            <p class="muted">Changes made here update schedule lock state, required headcounts, task column names, and badge quotas.</p>
           </div>
           <div class="admin-header-actions">
             <button id="admin-back-btn" type="button" class="btn btn-secondary">Back to Schedule</button>
             <button id="admin-lock-btn" type="button" class="btn btn-ghost">Lock Admin</button>
           </div>
+        </div>
+
+        <!-- Section 0: Global Schedule Lock (Before Start & After Bidding) -->
+        <div class="card admin-lock-control-card">
+          <div class="card-head-row" style="margin-bottom:0;">
+            <div>
+              <h3>Schedule Lock (Student Self-Signup Gate)</h3>
+              <p id="admin-lock-status-desc" class="muted">Lock before bidding opens to stop early edits, and lock after bidding closes to freeze the final schedule.</p>
+            </div>
+            <div class="admin-header-actions">
+              <span id="admin-lock-status-pill" class="lock-state-pill is-open">Open for Bidding</span>
+              <button id="admin-toggle-lock-btn" type="button" class="btn btn-primary">Lock Schedule</button>
+            </div>
+          </div>
+          <p id="admin-lock-toggle-feedback" class="form-feedback hidden" aria-live="polite" style="margin-top:8px;"></p>
         </div>
 
         <!-- Section 1: Slot Headcounts & Task Names Editor -->
