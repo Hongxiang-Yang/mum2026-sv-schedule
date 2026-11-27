@@ -445,11 +445,24 @@ function setCellByHeader_(sheet, rowNum, idx, headerName, val) {
 
 function writeSvCols_(sheet, rowNumber, idx, namesList) {
   var svCols = ["SV_1", "SV_2", "SV_3", "SV_4", "SV_5", "SV_6"];
+  var startCol = idx.SV_1;
+  var isContiguous = startCol !== undefined;
+  var rowVals = [];
   for (var i = 0; i < svCols.length; i++) {
-    var colIdx = idx[svCols[i]];
+    var val = i < namesList.length ? cleanText_(namesList[i]) : "";
+    rowVals.push(val);
+    if (idx[svCols[i]] !== startCol + i) {
+      isContiguous = false;
+    }
+  }
+  if (isContiguous) {
+    sheet.getRange(rowNumber, startCol + 1, 1, svCols.length).setValues([rowVals]);
+    return;
+  }
+  for (var j = 0; j < svCols.length; j++) {
+    var colIdx = idx[svCols[j]];
     if (colIdx !== undefined) {
-      var val = i < namesList.length ? cleanText_(namesList[i]) : "";
-      sheet.getRange(rowNumber, colIdx + 1).setValue(val);
+      sheet.getRange(rowNumber, colIdx + 1).setValue(rowVals[j]);
     }
   }
 }

@@ -18,10 +18,13 @@
 
   const state = {
     data: null,
+    serverData: null,
     sourceMode: "draft", // live | draft | error | loading
     lastSyncedAt: null,
-    syncingCount: 0,
-    pendingLaneKey: "",
+    adminSyncingCount: 0,
+    pendingOps: [],
+    opSeq: 0,
+    syncQueuePromise: Promise.resolve(),
     activeView: "schedule", // schedule | my-shifts | fairness | admin
     dayFilter: "2026-12-01",
     searchQuery: "",
@@ -35,12 +38,13 @@
     return Boolean(state.data && state.data.conference && state.data.conference.locked);
   }
 
-  function isBoardBusy() {
-    return state.sourceMode === "loading" || state.syncingCount > 0;
+  function isSyncing() {
+    return state.pendingOps.length > 0 || state.adminSyncingCount > 0;
   }
 
   function isDragAllowed() {
-    return Boolean(state.data && !isScheduleLocked() && !isBoardBusy());
+    // Allow instant 0ms consecutive drags once initial live check finishes (never block between drags!)
+    return Boolean(state.data && !isScheduleLocked() && state.sourceMode !== "loading");
   }
 
   function esc(str) {
@@ -226,71 +230,141 @@
     return await res.json();
   }
 
-  async function syncMutation(actionPayload, laneKey = "", fallbackUpdatePayload = null) {
-    saveLocalDraft();
-    const apiUrl = getApiUrl();
-    if (!apiUrl) return true;
+  function applyOpToSnapshot(data, op) {
+    if (!data || !Array.isArray(data.slots) || !op) return;
+    const findIn = (sid, lid) => {
+      const slot = data.slots.find((s) => s.id === sid);
+      const lane = slot ? (slot.lanes || []).find((ln) => ln.id === lid) : null;
+      return { slot, lane };
+    };
 
-    const savedScrollY = window.scrollY;
-    state.syncingCount += 1;
-    state.pendingLaneKey = laneKey;
-    renderSyncStatus();
-    if (state.activeView === "schedule" && laneKey) {
-      const targetZone = document.querySelector(
-        `[data-drop-slot="${CSS.escape(actionPayload.slotId || "")}"][data-drop-lane="${CSS.escape(actionPayload.laneId || "")}"]`
-      );
-      if (targetZone) targetZone.classList.add("is-syncing");
-    }
-
-    try {
-      let json = await postApiAction(actionPayload);
-
-      // Graceful compatibility if user hasn't re-deployed the updated Code.gs yet
-      if (json && !json.ok && json.error === "Unsupported action") {
-        if (fallbackUpdatePayload) {
-          json = await postApiAction(fallbackUpdatePayload);
-        } else {
-          showToast("Please update & deploy new Code.gs version in Apps Script to enable this feature.");
-          await loadScheduleData(false);
-          return false;
-        }
+    if (op.type === "claim") {
+      const { slot, lane } = findIn(op.slotId, op.laneId);
+      if (!slot || !lane) return;
+      lane.assigned = lane.assigned || [];
+      if (!lane.assigned.includes(op.name) && lane.assigned.length < lane.req && !getSlotAllNames(slot).includes(op.name)) {
+        lane.assigned.push(op.name);
       }
+    } else if (op.type === "release") {
+      const { lane } = findIn(op.slotId, op.laneId);
+      if (!lane || !Array.isArray(lane.assigned)) return;
+      const idx = lane.assigned.indexOf(op.name);
+      if (idx !== -1) lane.assigned.splice(idx, 1);
+    } else if (op.type === "move") {
+      const src = findIn(op.fromSlotId, op.fromLaneId);
+      const dst = findIn(op.slotId, op.laneId);
+      if (!src.lane || !dst.slot || !dst.lane) return;
+      if (Array.isArray(src.lane.assigned)) {
+        const idx = src.lane.assigned.indexOf(op.name);
+        if (idx !== -1) src.lane.assigned.splice(idx, 1);
+      }
+      dst.lane.assigned = dst.lane.assigned || [];
+      const sameSlot = op.fromSlotId === op.slotId;
+      if (!dst.lane.assigned.includes(op.name) && dst.lane.assigned.length < dst.lane.req && (sameSlot || !getSlotAllNames(dst.slot).includes(op.name))) {
+        dst.lane.assigned.push(op.name);
+      }
+    }
+  }
 
+  function applyServerSnapshotWithQueue(serverPayload) {
+    state.serverData = serverPayload;
+    if (state.pendingOps.length === 0) {
+      state.data = serverPayload;
+      return;
+    }
+    const merged = JSON.parse(JSON.stringify(serverPayload));
+    for (const item of state.pendingOps) {
+      applyOpToSnapshot(merged, item.op);
+    }
+    state.data = merged;
+  }
+
+  async function refreshAuthoritativeState() {
+    const apiUrl = getApiUrl();
+    if (!apiUrl) return;
+    try {
+      const sep = apiUrl.includes("?") ? "&" : "?";
+      const res = await fetch(`${apiUrl}${sep}_t=${Date.now()}`, { cache: "no-store" });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const json = await res.json();
       if (json && Array.isArray(json.slots)) {
-        state.data = json;
         state.sourceMode = "live";
         state.lastSyncedAt = new Date();
-        if (!json.ok && json.error) {
-          showToast(json.error);
-        }
-        return Boolean(json.ok);
+        applyServerSnapshotWithQueue(json);
       }
-
-      if (json && json.error) {
-        showToast(`Sync error: ${json.error}`);
-      }
-      return false;
     } catch (err) {
-      console.warn("Failed to sync mutation to Google Sheets:", err);
-      state.sourceMode = "error";
-      showToast("Sync interrupted — refreshing live sheet...");
-      await loadScheduleData(false);
-      return false;
-    } finally {
-      state.syncingCount = Math.max(0, state.syncingCount - 1);
-      state.pendingLaneKey = "";
-      renderAll({ fromSync: true });
-      if (Math.abs(window.scrollY - savedScrollY) > 8) {
-        window.scrollTo({ top: savedScrollY, behavior: "instant" });
-      }
+      console.warn("Could not refresh authoritative sheet:", err);
     }
+  }
+
+  function enqueueMutation(op, actionPayload, laneKey = "", fallbackUpdatePayload = null) {
+    saveLocalDraft();
+    const apiUrl = getApiUrl();
+    if (!apiUrl) return;
+
+    const opEntry = {
+      id: ++state.opSeq,
+      op,
+      actionPayload,
+      fallbackUpdatePayload,
+      laneKey,
+    };
+    state.pendingOps.push(opEntry);
+    renderAll();
+
+    state.syncQueuePromise = state.syncQueuePromise.then(async () => {
+      const savedScrollY = window.scrollY;
+      try {
+        let json = await postApiAction(opEntry.actionPayload);
+
+        // Graceful compatibility if user hasn't re-deployed the updated Code.gs yet
+        if (json && !json.ok && json.error === "Unsupported action") {
+          if (opEntry.fallbackUpdatePayload) {
+            json = await postApiAction(opEntry.fallbackUpdatePayload);
+          } else {
+            showToast("Please update & deploy new Code.gs version in Apps Script to enable this feature.");
+            state.pendingOps = state.pendingOps.filter((item) => item.id !== opEntry.id);
+            await refreshAuthoritativeState();
+            return;
+          }
+        }
+
+        state.pendingOps = state.pendingOps.filter((item) => item.id !== opEntry.id);
+
+        if (json && Array.isArray(json.slots)) {
+          state.sourceMode = "live";
+          state.lastSyncedAt = new Date();
+          if (!json.ok && json.error) {
+            showToast(json.error);
+            if (json.locked) {
+              state.pendingOps = [];
+            }
+          }
+          applyServerSnapshotWithQueue(json);
+        } else {
+          if (json && json.error) showToast(`Sync error: ${json.error}`);
+          await refreshAuthoritativeState();
+        }
+      } catch (err) {
+        console.warn("Failed to sync mutation to Google Sheets:", err);
+        state.pendingOps = state.pendingOps.filter((item) => item.id !== opEntry.id);
+        state.sourceMode = "error";
+        showToast("Sync interrupted — refreshing live sheet...");
+        await refreshAuthoritativeState();
+      } finally {
+        renderAll({ fromSync: true });
+        if (Math.abs(window.scrollY - savedScrollY) > 8) {
+          window.scrollTo({ top: savedScrollY, behavior: "instant" });
+        }
+      }
+    });
   }
 
   async function syncLaneConfigsToServer(laneConfigs) {
     saveLocalDraft();
     const apiUrl = getApiUrl();
     if (!apiUrl) return true;
-    state.syncingCount += 1;
+    state.adminSyncingCount += 1;
     renderSyncStatus();
     try {
       const json = await postApiAction({
@@ -299,9 +373,9 @@
         laneConfigs,
       });
       if (json && json.ok && Array.isArray(json.slots)) {
-        state.data = json;
         state.sourceMode = "live";
         state.lastSyncedAt = new Date();
+        applyServerSnapshotWithQueue(json);
         return true;
       }
       if (json && json.error) showToast(`Sync error: ${json.error}`);
@@ -312,7 +386,7 @@
       renderSyncStatus();
       return false;
     } finally {
-      state.syncingCount = Math.max(0, state.syncingCount - 1);
+      state.adminSyncingCount = Math.max(0, state.adminSyncingCount - 1);
       renderAll({ fromSync: true });
     }
   }
@@ -327,7 +401,7 @@
       return true;
     }
 
-    state.syncingCount += 1;
+    state.adminSyncingCount += 1;
     renderSyncStatus();
     try {
       const json = await postApiAction({
@@ -336,9 +410,9 @@
         adminPasscode: getAdminPasscode(),
       });
       if (json && json.ok && Array.isArray(json.slots)) {
-        state.data = json;
         state.sourceMode = "live";
         state.lastSyncedAt = new Date();
+        applyServerSnapshotWithQueue(json);
         return true;
       }
       if (json && json.error === "Unsupported action") {
@@ -353,7 +427,7 @@
       renderSyncStatus();
       return false;
     } finally {
-      state.syncingCount = Math.max(0, state.syncingCount - 1);
+      state.adminSyncingCount = Math.max(0, state.adminSyncingCount - 1);
       renderAll();
     }
   }
@@ -362,7 +436,7 @@
     saveLocalDraft();
     const apiUrl = getApiUrl();
     if (!apiUrl || !state.data) return;
-    state.syncingCount += 1;
+    state.adminSyncingCount += 1;
     renderSyncStatus();
     try {
       const json = await postApiAction({
@@ -374,22 +448,22 @@
         })),
       });
       if (json && json.ok && Array.isArray(json.slots)) {
-        state.data = json;
         state.sourceMode = "live";
         state.lastSyncedAt = new Date();
+        applyServerSnapshotWithQueue(json);
       }
     } catch (err) {
       console.warn("Bulk sync failed:", err);
       state.sourceMode = "error";
       renderSyncStatus();
     } finally {
-      state.syncingCount = Math.max(0, state.syncingCount - 1);
+      state.adminSyncingCount = Math.max(0, state.adminSyncingCount - 1);
       renderAll({ fromSync: true });
     }
   }
 
   async function loadScheduleData(manual = false) {
-    if (!manual && state.syncingCount > 0) return;
+    if (!manual && isSyncing()) return;
 
     const refreshIcon = document.getElementById("refresh-icon");
     if (manual && refreshIcon) refreshIcon.classList.add("spin");
@@ -421,11 +495,11 @@
         const res = await fetch(`${apiUrl}${sep}_t=${Date.now()}`, { cache: "no-store" });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const json = await res.json();
-        if (json && Array.isArray(json.slots) && state.syncingCount === 0) {
+        if (json && Array.isArray(json.slots)) {
           const savedScrollY = window.scrollY;
-          state.data = json;
           state.sourceMode = "live";
           state.lastSyncedAt = new Date();
+          applyServerSnapshotWithQueue(json);
           populateVolunteerSelects();
           renderAll({ fromSync: true });
           if (Math.abs(window.scrollY - savedScrollY) > 8) {
@@ -458,8 +532,8 @@
       showToast("Schedule is locked by organizers.");
       return;
     }
-    if (isBoardBusy()) {
-      showToast("Syncing live schedule — please wait a second.");
+    if (state.sourceMode === "loading") {
+      showToast("Checking live status — ready in a moment.");
       return;
     }
 
@@ -509,15 +583,16 @@
       showToast(`${name} placed in ${lane.label} (${slot.start}–${slot.end})`);
     }
 
-    renderAll();
     const laneKey = `${slot.id}__${lane.id}`;
     if (isMove) {
-      syncMutation(
+      enqueueMutation(
+        { type: "move", fromSlotId, fromLaneId, slotId, laneId, name },
         { action: "move_lane", fromSlotId, fromLaneId, slotId, laneId, name },
         laneKey
       );
     } else {
-      syncMutation(
+      enqueueMutation(
+        { type: "claim", slotId, laneId, name },
         { action: "claim_lane", slotId, laneId, name },
         laneKey,
         { action: "update_lane", slotId: slot.id, laneId: lane.id, assigned: [...lane.assigned] }
@@ -531,8 +606,8 @@
       showToast("Schedule is locked by organizers.");
       return;
     }
-    if (isBoardBusy()) {
-      showToast("Syncing live schedule — please wait a second.");
+    if (state.sourceMode === "loading") {
+      showToast("Checking live status — ready in a moment.");
       return;
     }
     const { slot, lane } = findLane(slotId, laneId);
@@ -540,8 +615,8 @@
     const idx = lane.assigned.indexOf(name);
     if (idx === -1) return;
     lane.assigned.splice(idx, 1);
-    renderAll();
-    syncMutation(
+    enqueueMutation(
+      { type: "release", slotId, laneId, name },
       { action: "release_lane", slotId, laneId, name },
       `${slot.id}__${lane.id}`,
       { action: "update_lane", slotId: slot.id, laneId: lane.id, assigned: [...lane.assigned] }
@@ -656,9 +731,10 @@
     const locked = isScheduleLocked();
 
     pill.classList.remove("live", "error", "loading", "syncing", "locked");
-    if (state.syncingCount > 0) {
+    if (isSyncing()) {
       pill.classList.add("syncing");
-      label.textContent = "Syncing…";
+      const qLen = state.pendingOps.length;
+      label.textContent = qLen > 1 ? `Saving (${qLen})…` : "Saving…";
     } else if (state.sourceMode === "loading") {
       pill.classList.add("loading");
       label.textContent = "Connecting…";
@@ -729,7 +805,7 @@
       let titleText = `Drag ${v.name} onto a shift below (${remaining} left)`;
       if (locked) titleText = "Schedule is locked by organizers";
       else if (isExhausted) titleText = `${v.name}: all ${quota} badges placed`;
-      else if (isBoardBusy()) titleText = "Syncing with Google Sheets…";
+      else if (state.sourceMode === "loading") titleText = "Connecting to Google Sheets…";
 
       return `
         <div class="${cls}"
@@ -803,7 +879,8 @@
             const list = lane.assigned || [];
             const isFull = list.length >= lane.req;
             const colorCls = `lane-${lane.color || "room"}`;
-            const isSyncingLane = state.pendingLaneKey === `${s.id}__${lane.id}`;
+            const laneKey = `${s.id}__${lane.id}`;
+            const isSyncingLane = state.pendingOps.some((p) => p.laneKey === laneKey);
 
             const chips = list.map((n) => {
               const isMatch = q && n.toLowerCase().includes(q);
@@ -1120,7 +1197,7 @@
     btnEl.classList.remove("btn-primary", "btn-warning", "btn-success");
     btnEl.classList.add(locked ? "btn-success" : "btn-warning");
     btnEl.textContent = locked ? "Unlock Schedule" : "Lock Schedule";
-    btnEl.disabled = state.syncingCount > 0;
+    btnEl.disabled = isSyncing();
   }
 
   function renderAdminTab(skipTableRebuild = false) {
@@ -1541,7 +1618,7 @@
         e.preventDefault();
         zone.classList.remove("drag-over");
         if (!isDragAllowed()) {
-          showToast(isScheduleLocked() ? "Schedule is locked by organizers." : "Syncing live schedule — please wait a second.");
+          showToast(isScheduleLocked() ? "Schedule is locked by organizers." : "Checking live status — ready in a moment.");
           return;
         }
         try {
@@ -1566,7 +1643,7 @@
         e.preventDefault();
         poolZone.classList.remove("drag-over");
         if (!isDragAllowed()) {
-          showToast(isScheduleLocked() ? "Schedule is locked by organizers." : "Syncing live schedule — please wait a second.");
+          showToast(isScheduleLocked() ? "Schedule is locked by organizers." : "Checking live status — ready in a moment.");
           return;
         }
         try {
