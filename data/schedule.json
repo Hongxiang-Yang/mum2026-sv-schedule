@@ -686,13 +686,35 @@
       "notes": ""
     },
     {
+      "id": "wed-6b",
+      "date": "2026-12-02",
+      "dayLabel": "Wed Dec 2",
+      "start": "15:30",
+      "end": "16:30",
+      "duration": 1.0,
+      "title": "Mentorship Programme",
+      "room": "ARC 237ABC",
+      "category": "regular",
+      "lanes": [
+        {
+          "id": "mentorship",
+          "label": "Mentorship Support",
+          "color": "room",
+          "req": 1,
+          "assigned": []
+        }
+      ],
+      "details": [],
+      "notes": ""
+    },
+    {
       "id": "wed-7",
       "date": "2026-12-02",
       "dayLabel": "Wed Dec 2",
       "start": "16:00",
       "end": "18:00",
       "duration": 2.0,
-      "title": "Demos / Posters / Short Papers, and Mentorship Programme",
+      "title": "Demos / Posters / Short Papers",
       "room": "ARC 237ABC (Posters) · XR Lab (Demos)",
       "category": "poster_demo",
       "lanes": [
@@ -721,7 +743,7 @@
           "id": "qr",
           "label": "Quick Response",
           "color": "qr",
-          "req": 2,
+          "req": 1,
           "assigned": []
         }
       ],

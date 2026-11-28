@@ -213,13 +213,18 @@ def build_slots() -> List[Slot]:
             lanes=[Lane("reg", "Registration", "reg", 1), Lane("qr", "Coffee Break Help", "qr", 1)],
         ),
         Slot(
+            "wed-6b", "2026-12-02", "Wed Dec 2", "15:30", "16:30", 1.0,
+            "Mentorship Programme", "ARC 237ABC", "regular",
+            lanes=[Lane("mentorship", "Mentorship Support", "room", 1)],
+        ),
+        Slot(
             "wed-7", "2026-12-02", "Wed Dec 2", "16:00", "18:00", 2.0,
-            "Demos / Posters / Short Papers, and Mentorship Programme", "ARC 237ABC (Posters) · XR Lab (Demos)", "poster_demo",
+            "Demos / Posters / Short Papers", "ARC 237ABC (Posters) · XR Lab (Demos)", "poster_demo",
             lanes=[
                 Lane("reg", "Registration", "reg", 1),
                 Lane("poster", "ARC 237ABC · Poster Support", "room", 1),
                 Lane("demo", "XR Lab · Demo Support", "room", 1),
-                Lane("qr", "Quick Response", "qr", 2),
+                Lane("qr", "Quick Response", "qr", 1),
             ],
         ),
 
@@ -316,11 +321,22 @@ def solve_schedule(slots: List[Slot], volunteers: List[str], seed: int = 2026) -
     hours = [0.0] * n_v
     leftover = []
 
+    def to_min(hhmm: str) -> int:
+        h, m = hhmm.split(":")
+        return int(h) * 60 + int(m)
+
+    def slots_overlap(a: Slot, b: Slot) -> bool:
+        if a.date != b.date:
+            return False
+        if a.id == b.id:
+            return True
+        return to_min(a.start) < to_min(b.end) and to_min(b.start) < to_min(a.end)
+
     def slot_names(sl: Slot) -> set[str]:
-        return {name for lane in sl.lanes for name in lane.assigned}
+        return {name for other in active_slots if slots_overlap(sl, other) for lane in other.lanes for name in lane.assigned}
 
     for s in sorted(active_slots, key=lambda x: (-x.duration, x.date, x.start)):
-        in_slot = set()
+        in_slot = {volunteers.index(n) for n in slot_names(s)}
         for ln in s.lanes:
             ln.assigned.clear()
             for _ in range(ln.req):

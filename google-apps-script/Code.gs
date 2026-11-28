@@ -85,6 +85,9 @@ function doPost(e) {
     } else if (body.action === "update_lane_configs" && Array.isArray(body.laneConfigs)) {
       verifyAdmin_(expectedPasscode, body.adminPasscode);
       updateLaneConfigs_(sheet, configSheet, volunteersSheet, body.laneConfigs);
+    } else if (body.action === "migrate_wed_mentorship") {
+      verifyAdmin_(expectedPasscode, body.adminPasscode);
+      migrateWedMentorship_(ss);
     } else {
       throw new Error("Unsupported action");
     }
@@ -147,9 +150,27 @@ function setScheduleLock_(configSheet, locked) {
   ]);
 }
 
+function parseMinutes_(hhmm) {
+  var m = /^(\d{1,2}):(\d{2})/.exec(cleanText_(hhmm));
+  if (!m) return null;
+  return parseInt(m[1], 10) * 60 + parseInt(m[2], 10);
+}
+
+function datesTimesOverlap_(dateA, startA, endA, dateB, startB, endB) {
+  if (!dateA || dateA !== dateB) return false;
+  var sA = parseMinutes_(startA);
+  var eA = parseMinutes_(endA);
+  var sB = parseMinutes_(startB);
+  var eB = parseMinutes_(endB);
+  if (sA === null || eA === null || sB === null || eB === null) return false;
+  return sA < eB && sB < eA;
+}
+
 function claimLane_(sheet, cfg, volunteersSheet, slotId, laneId, name) {
   if (!name) return { ok: false, error: "Missing volunteer name." };
-  var values = sheet.getDataRange().getDisplayValues();
+  var range = sheet.getDataRange();
+  var rawValues = range.getValues();
+  var values = range.getDisplayValues();
   if (values.length < 2) throw new Error("Empty Schedule sheet");
 
   var idx = indexHeaders_(values[0]);
@@ -158,38 +179,46 @@ function claimLane_(sheet, cfg, volunteersSheet, slotId, laneId, name) {
   var laneCol = idx.Lane_ID;
   var reqCol = idx.Req;
   var nameCol = idx.Task_Name;
+  var dateCol = idx.Date;
+  var startCol = idx.Start;
+  var endCol = idx.End;
   if (idCol === undefined || slotCol === undefined) throw new Error("Missing Task_ID/Slot_ID column");
 
   var svCols = ["SV_1", "SV_2", "SV_3", "SV_4", "SV_5", "SV_6"];
+  var tz = Session.getScriptTimeZone() || "Europe/London";
   var targetTaskId = slotId + "__" + laneId;
   var targetRowIdx = -1;
   var targetAssigned = [];
   var targetReq = 0;
   var targetLabel = laneId;
+  var targetDate = "";
+  var targetStart = "";
+  var targetEnd = "";
 
   var usedByPerson = 0;
-  var sameSlotHasPerson = false;
   var totalSeats = 0;
+  var rowTimes = [];
 
   for (var r = 1; r < values.length; r++) {
     var row = values[r];
+    var rawRow = rawValues[r];
     var tid = cleanText_(row[idCol]);
     var rowSlotId = cleanText_(row[slotCol]);
     var rowLaneId = laneCol !== undefined ? cleanText_(row[laneCol]) : "none";
     var rowReq = reqCol !== undefined ? toInt_(row[reqCol]) : 0;
     var rowAssigned = collectNames_(row, idx, svCols);
+    var rowDate = normalizeDate_(dateCol !== undefined ? rawRow[dateCol] : "", dateCol !== undefined ? row[dateCol] : "", tz);
+    var rowStart = normalizeTime_(startCol !== undefined ? rawRow[startCol] : "", startCol !== undefined ? row[startCol] : "", tz);
+    var rowEnd = normalizeTime_(endCol !== undefined ? rawRow[endCol] : "", endCol !== undefined ? row[endCol] : "", tz);
 
     if (rowLaneId !== "none" && (rowReq > 0 || rowAssigned.length > 0)) {
       totalSeats += rowReq;
     }
 
-    for (var i = 0; i < rowAssigned.length; i++) {
-      if (rowAssigned[i] === name) {
-        usedByPerson++;
-        if (rowSlotId === slotId && tid !== targetTaskId) {
-          sameSlotHasPerson = true;
-        }
-      }
+    var hasPerson = rowAssigned.indexOf(name) !== -1;
+    if (hasPerson) {
+      usedByPerson++;
+      rowTimes.push({ tid: tid, slotId: rowSlotId, date: rowDate, start: rowStart, end: rowEnd });
     }
 
     if (tid === targetTaskId) {
@@ -197,6 +226,9 @@ function claimLane_(sheet, cfg, volunteersSheet, slotId, laneId, name) {
       targetAssigned = rowAssigned;
       targetReq = rowReq;
       targetLabel = (nameCol !== undefined ? cleanText_(row[nameCol]) : "") || laneId;
+      targetDate = rowDate;
+      targetStart = rowStart;
+      targetEnd = rowEnd;
     }
   }
 
@@ -217,12 +249,23 @@ function claimLane_(sheet, cfg, volunteersSheet, slotId, laneId, name) {
     };
   }
 
-  if (sameSlotHasPerson) {
-    return {
-      ok: false,
-      conflict: true,
-      error: name + " is already assigned in this time slot. Refreshed."
-    };
+  for (var k = 0; k < rowTimes.length; k++) {
+    var item = rowTimes[k];
+    if (item.tid === targetTaskId) continue;
+    if (item.slotId === slotId) {
+      return {
+        ok: false,
+        conflict: true,
+        error: name + " is already assigned in this time slot. Refreshed."
+      };
+    }
+    if (datesTimesOverlap_(targetDate, targetStart, targetEnd, item.date, item.start, item.end)) {
+      return {
+        ok: false,
+        conflict: true,
+        error: name + " has an overlapping shift (" + item.start + "-" + item.end + "). Refreshed."
+      };
+    }
   }
 
   var volCount = readVolunteers_(volunteersSheet).length || 11;
@@ -270,7 +313,9 @@ function moveLane_(sheet, fromSlotId, fromLaneId, toSlotId, toLaneId, name) {
   if (!name) return { ok: false, error: "Missing volunteer name." };
   if (fromSlotId === toSlotId && fromLaneId === toLaneId) return { ok: true };
 
-  var values = sheet.getDataRange().getDisplayValues();
+  var range = sheet.getDataRange();
+  var rawValues = range.getValues();
+  var values = range.getDisplayValues();
   if (values.length < 2) throw new Error("Empty Schedule sheet");
 
   var idx = indexHeaders_(values[0]);
@@ -278,9 +323,13 @@ function moveLane_(sheet, fromSlotId, fromLaneId, toSlotId, toLaneId, name) {
   var slotCol = idx.Slot_ID;
   var reqCol = idx.Req;
   var nameCol = idx.Task_Name;
+  var dateCol = idx.Date;
+  var startCol = idx.Start;
+  var endCol = idx.End;
   if (idCol === undefined || slotCol === undefined) throw new Error("Missing Task_ID/Slot_ID column");
 
   var svCols = ["SV_1", "SV_2", "SV_3", "SV_4", "SV_5", "SV_6"];
+  var tz = Session.getScriptTimeZone() || "Europe/London";
   var srcTaskId = fromSlotId + "__" + fromLaneId;
   var dstTaskId = toSlotId + "__" + toLaneId;
 
@@ -290,13 +339,20 @@ function moveLane_(sheet, fromSlotId, fromLaneId, toSlotId, toLaneId, name) {
   var dstAssigned = [];
   var dstReq = 0;
   var dstLabel = toLaneId;
-  var dstSlotHasPersonElsewhere = false;
+  var dstDate = "";
+  var dstStart = "";
+  var dstEnd = "";
+  var otherPersonTimes = [];
 
   for (var r = 1; r < values.length; r++) {
     var row = values[r];
+    var rawRow = rawValues[r];
     var tid = cleanText_(row[idCol]);
     var rowSlotId = cleanText_(row[slotCol]);
     var rowAssigned = collectNames_(row, idx, svCols);
+    var rowDate = normalizeDate_(dateCol !== undefined ? rawRow[dateCol] : "", dateCol !== undefined ? row[dateCol] : "", tz);
+    var rowStart = normalizeTime_(startCol !== undefined ? rawRow[startCol] : "", startCol !== undefined ? row[startCol] : "", tz);
+    var rowEnd = normalizeTime_(endCol !== undefined ? rawRow[endCol] : "", endCol !== undefined ? row[endCol] : "", tz);
 
     if (tid === srcTaskId) {
       srcRowIdx = r;
@@ -307,11 +363,12 @@ function moveLane_(sheet, fromSlotId, fromLaneId, toSlotId, toLaneId, name) {
       dstAssigned = rowAssigned;
       dstReq = reqCol !== undefined ? toInt_(row[reqCol]) : 0;
       dstLabel = (nameCol !== undefined ? cleanText_(row[nameCol]) : "") || toLaneId;
+      dstDate = rowDate;
+      dstStart = rowStart;
+      dstEnd = rowEnd;
     }
-    if (rowSlotId === toSlotId && tid !== srcTaskId && tid !== dstTaskId) {
-      if (rowAssigned.indexOf(name) !== -1) {
-        dstSlotHasPersonElsewhere = true;
-      }
+    if (tid !== srcTaskId && tid !== dstTaskId && rowAssigned.indexOf(name) !== -1) {
+      otherPersonTimes.push({ slotId: rowSlotId, date: rowDate, start: rowStart, end: rowEnd });
     }
   }
 
@@ -328,12 +385,22 @@ function moveLane_(sheet, fromSlotId, fromLaneId, toSlotId, toLaneId, name) {
       error: dstLabel + " is already full (" + dstAssigned.length + "/" + dstReq + "). Refreshed."
     };
   }
-  if (dstSlotHasPersonElsewhere) {
-    return {
-      ok: false,
-      conflict: true,
-      error: name + " already has another shift in this time slot. Refreshed."
-    };
+  for (var k = 0; k < otherPersonTimes.length; k++) {
+    var item = otherPersonTimes[k];
+    if (item.slotId === toSlotId) {
+      return {
+        ok: false,
+        conflict: true,
+        error: name + " already has another shift in this time slot. Refreshed."
+      };
+    }
+    if (datesTimesOverlap_(dstDate, dstStart, dstEnd, item.date, item.start, item.end)) {
+      return {
+        ok: false,
+        conflict: true,
+        error: name + " has an overlapping shift (" + item.start + "-" + item.end + "). Refreshed."
+      };
+    }
   }
 
   var nextSrc = [];
@@ -347,6 +414,132 @@ function moveLane_(sheet, fromSlotId, fromLaneId, toSlotId, toLaneId, name) {
   writeSvCols_(sheet, srcRowIdx + 1, idx, nextSrc);
   writeSvCols_(sheet, dstRowIdx + 1, idx, dstAssigned);
   return { ok: true };
+}
+
+/**
+ * One-click migration helper (Scheme B):
+ * Run this once directly from the Apps Script editor after saving Code.gs
+ * to update your live Google Sheet without touching any existing signups:
+ *   1) Renames wed-7 Program to "Demos / Posters / Short Papers"
+ *   2) Reduces wed-7__qr Req from 2 -> 1 (keeps Qianyan Zhao intact)
+ *   3) Inserts wed-6b__mentorship (15:30-16:30 Mentorship Support, Req=1)
+ *      right between wed-6 and wed-7.
+ */
+function migrateWedMentorship() {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    migrateWedMentorship_(ss);
+    SpreadsheetApp.flush();
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function migrateWedMentorship_(ss) {
+  var sheet = ss.getSheetByName("Schedule");
+  if (!sheet) throw new Error("Missing Schedule sheet");
+
+  var values = sheet.getDataRange().getDisplayValues();
+  if (values.length < 2) throw new Error("Empty Schedule sheet");
+
+  var idx = indexHeaders_(values[0]);
+  var idCol = idx.Task_ID;
+  var slotCol = idx.Slot_ID;
+  var progCol = idx.Program;
+  var reqCol = idx.Req;
+  if (idCol === undefined || slotCol === undefined) throw new Error("Missing Task_ID/Slot_ID");
+
+  var hasMentorshipRow = false;
+  var firstWed7RowNum = -1;
+  var templateRowNum = -1;
+
+  for (var r = 1; r < values.length; r++) {
+    var tid = cleanText_(values[r][idCol]);
+    var sid = cleanText_(values[r][slotCol]);
+    var rowNum = r + 1;
+
+    if (tid === "wed-6b__mentorship") {
+      hasMentorshipRow = true;
+    }
+    if (sid === "wed-5" && cleanText_(values[r][idx.Color]) === "room") {
+      templateRowNum = rowNum;
+    }
+    if (sid === "wed-7") {
+      if (firstWed7RowNum === -1) firstWed7RowNum = rowNum;
+      if (progCol !== undefined) {
+        sheet.getRange(rowNum, progCol + 1).setValue("Demos / Posters / Short Papers");
+      }
+      if (tid === "wed-7__qr" && reqCol !== undefined) {
+        sheet.getRange(rowNum, reqCol + 1).setValue(1);
+        if (idx.SV_2 !== undefined) {
+          sheet.getRange(rowNum, idx.SV_2 + 1).setBackground("#E2E8F0");
+        }
+      }
+    }
+  }
+
+  if (!hasMentorshipRow) {
+    var insertAt = firstWed7RowNum !== -1 ? firstWed7RowNum : values.length + 1;
+    sheet.insertRowBefore(insertAt);
+    var numCols = values[0].length;
+    if (templateRowNum !== -1) {
+      var src = sheet.getRange(templateRowNum, 1, 1, numCols);
+      var dst = sheet.getRange(insertAt, 1, 1, numCols);
+      src.copyTo(dst, SpreadsheetApp.CopyPasteType.PASTE_FORMAT, false);
+      src.copyTo(dst, SpreadsheetApp.CopyPasteType.PASTE_DATA_VALIDATION, false);
+    }
+
+    var rowMap = {
+      Task_ID: "wed-6b__mentorship",
+      Slot_ID: "wed-6b",
+      Date: "2026-12-02",
+      Day: "Wed Dec 2",
+      Start: "15:30",
+      End: "16:30",
+      Hours: 1,
+      Program: "Mentorship Programme",
+      Slot_Room: "ARC 237ABC",
+      Category: "regular",
+      Lane_ID: "mentorship",
+      Task_Name: "Mentorship Support",
+      Color: "room",
+      Req: 1,
+      SV_1: "",
+      SV_2: "",
+      SV_3: "",
+      SV_4: "",
+      SV_5: "",
+      SV_6: "",
+      Details_JSON: ""
+    };
+    Object.keys(rowMap).forEach(function (k) {
+      setCellByHeader_(sheet, insertAt, idx, k, rowMap[k]);
+    });
+
+    if (idx.Assigned_Count !== undefined && idx.SV_1 !== undefined && idx.SV_6 !== undefined) {
+      var sv1Letter = colLetter_(idx.SV_1 + 1);
+      var sv6Letter = colLetter_(idx.SV_6 + 1);
+      sheet.getRange(insertAt, idx.Assigned_Count + 1).setFormula("=COUNTA(" + sv1Letter + insertAt + ":" + sv6Letter + insertAt + ")");
+    }
+    if (idx.Task_Name !== undefined) sheet.getRange(insertAt, idx.Task_Name + 1).setBackground("#DBEAFE");
+    if (idx.Color !== undefined) sheet.getRange(insertAt, idx.Color + 1).setBackground("#DBEAFE");
+    if (idx.SV_1 !== undefined) sheet.getRange(insertAt, idx.SV_1 + 1).setBackground("#FFFFFF");
+    ["SV_2", "SV_3", "SV_4", "SV_5", "SV_6"].forEach(function (colName) {
+      if (idx[colName] !== undefined) sheet.getRange(insertAt, idx[colName] + 1).setBackground("#E2E8F0");
+    });
+  }
+}
+
+function colLetter_(colNum) {
+  var letter = "";
+  while (colNum > 0) {
+    var rem = (colNum - 1) % 26;
+    letter = String.fromCharCode(65 + rem) + letter;
+    colNum = Math.floor((colNum - 1) / 26);
+  }
+  return letter;
 }
 
 function updateSingleLane_(sheet, taskId, assignedList) {

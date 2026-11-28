@@ -6,7 +6,7 @@
   const STORAGE_SHEET_KEY = "mum2026_sheet_url";
   const STORAGE_SV_KEY = "mum2026_selected_sv";
   const STORAGE_THEME_KEY = "mum2026_theme";
-  const STORAGE_DRAFT_KEY = "mum2026_local_assignments_v7";
+  const STORAGE_DRAFT_KEY = "mum2026_local_assignments_v8";
   const SESSION_ADMIN_KEY = "mum2026_admin_unlocked";
 
   const DAYS_META = [
@@ -68,7 +68,10 @@
   function getApiUrl() {
     const params = new URLSearchParams(window.location.search);
     const paramApi = params.get("api");
-    if (paramApi) return paramApi.trim();
+    if (paramApi !== null) {
+      const cleaned = paramApi.trim();
+      return cleaned.toLowerCase() === "offline" ? "" : cleaned;
+    }
     const saved = localStorage.getItem(STORAGE_API_KEY);
     if (saved) return saved.trim();
     return (CFG.APPS_SCRIPT_URL || "").trim();
@@ -117,12 +120,55 @@
     return out;
   }
 
-  function getDuplicateNames(slot) {
+  function timeToMinutes(hhmm) {
+    const m = /^(\d{1,2}):(\d{2})/.exec(String(hhmm || "").trim());
+    return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+  }
+
+  function slotsOverlap(slotA, slotB) {
+    if (!slotA || !slotB || slotA.date !== slotB.date) return false;
+    if (slotA.id === slotB.id) return true;
+    const sA = timeToMinutes(slotA.start);
+    const eA = timeToMinutes(slotA.end);
+    const sB = timeToMinutes(slotB.start);
+    const eB = timeToMinutes(slotB.end);
+    if (sA === null || eA === null || sB === null || eB === null) return false;
+    return sA < eB && sB < eA;
+  }
+
+  function findOverlappingAssignment(data, name, targetSlot, excludeFromSlotId = "", excludeFromLaneId = "") {
+    if (!data || !name || !targetSlot) return null;
+    for (const s of data.slots || []) {
+      if (!slotsOverlap(s, targetSlot)) continue;
+      for (const ln of getSlotLanes(s)) {
+        if (s.id === excludeFromSlotId && ln.id === excludeFromLaneId) continue;
+        if ((ln.assigned || []).includes(name)) {
+          return { slot: s, lane: ln };
+        }
+      }
+    }
+    return null;
+  }
+
+  function getSlotConflictNames(slot) {
     const counts = {};
     getSlotAllNames(slot).forEach((n) => {
       counts[n] = (counts[n] || 0) + 1;
     });
-    return new Set(Object.keys(counts).filter((n) => counts[n] > 1));
+    const bad = new Set(Object.keys(counts).filter((n) => counts[n] > 1));
+    const slots = (state.data && state.data.slots) || [];
+    for (const other of slots) {
+      if (!other || other.id === slot.id || !slotsOverlap(slot, other)) continue;
+      const otherNames = new Set(getSlotAllNames(other));
+      getSlotAllNames(slot).forEach((n) => {
+        if (otherNames.has(n)) bad.add(n);
+      });
+    }
+    return bad;
+  }
+
+  function getDuplicateNames(slot) {
+    return getSlotConflictNames(slot);
   }
 
   function getQuotaBadges() {
@@ -179,7 +225,7 @@
 
   // ---------- Persistence (Google Sheets + Local Draft) ----------
   function saveLocalDraft() {
-    if (!state.data) return;
+    if (!state.data || getApiUrl()) return;
     const map = {};
     state.data.slots.forEach((s) => {
       const lanesMap = {};
@@ -242,7 +288,7 @@
       const { slot, lane } = findIn(op.slotId, op.laneId);
       if (!slot || !lane) return;
       lane.assigned = lane.assigned || [];
-      if (!lane.assigned.includes(op.name) && lane.assigned.length < lane.req && !getSlotAllNames(slot).includes(op.name)) {
+      if (!lane.assigned.includes(op.name) && lane.assigned.length < lane.req && !findOverlappingAssignment(data, op.name, slot)) {
         lane.assigned.push(op.name);
       }
     } else if (op.type === "release") {
@@ -254,13 +300,13 @@
       const src = findIn(op.fromSlotId, op.fromLaneId);
       const dst = findIn(op.slotId, op.laneId);
       if (!src.lane || !dst.slot || !dst.lane) return;
+      const overlap = findOverlappingAssignment(data, op.name, dst.slot, op.fromSlotId, op.fromLaneId);
       if (Array.isArray(src.lane.assigned)) {
         const idx = src.lane.assigned.indexOf(op.name);
         if (idx !== -1) src.lane.assigned.splice(idx, 1);
       }
       dst.lane.assigned = dst.lane.assigned || [];
-      const sameSlot = op.fromSlotId === op.slotId;
-      if (!dst.lane.assigned.includes(op.name) && dst.lane.assigned.length < dst.lane.req && (sameSlot || !getSlotAllNames(dst.slot).includes(op.name))) {
+      if (!dst.lane.assigned.includes(op.name) && dst.lane.assigned.length < dst.lane.req && !overlap) {
         dst.lane.assigned.push(op.name);
       }
     }
@@ -300,7 +346,10 @@
   function enqueueMutation(op, actionPayload, laneKey = "", fallbackUpdatePayload = null) {
     saveLocalDraft();
     const apiUrl = getApiUrl();
-    if (!apiUrl) return;
+    if (!apiUrl) {
+      renderAll();
+      return;
+    }
 
     const opEntry = {
       id: ++state.opSeq,
@@ -559,8 +608,18 @@
       return;
     }
 
-    if (fromSlotId !== slotId && getSlotAllNames(slot).includes(name)) {
-      showToast(`${name} is already assigned to ${slot.start}–${slot.end}.`);
+    const overlap = findOverlappingAssignment(
+      state.data,
+      name,
+      slot,
+      isMove ? fromSlotId : "",
+      isMove ? fromLaneId : ""
+    );
+    if (overlap) {
+      const msg = overlap.slot.id === slot.id
+        ? `${name} is already assigned to ${slot.start}–${slot.end}.`
+        : `${name} has an overlapping shift (${overlap.slot.title} · ${overlap.slot.start}–${overlap.slot.end}).`;
+      showToast(msg);
       return;
     }
 
@@ -1103,12 +1162,28 @@
 
   function computeSlotWarnings() {
     const alerts = [];
+    const seenPairs = new Set();
     const slots = (state.data && state.data.slots) || [];
     slots.forEach((s) => {
-      const dups = getDuplicateNames(s);
-      if (dups.size > 0) {
-        alerts.push(`Duplicate assignment in ${s.dayLabel} ${s.start}-${s.end} (${s.title}): ${[...dups].join(", ")}`);
+      const counts = {};
+      getSlotAllNames(s).forEach((n) => {
+        counts[n] = (counts[n] || 0) + 1;
+      });
+      const sameSlotDups = Object.keys(counts).filter((n) => counts[n] > 1);
+      if (sameSlotDups.length > 0) {
+        alerts.push(`Duplicate assignment in ${s.dayLabel} ${s.start}-${s.end} (${s.title}): ${sameSlotDups.join(", ")}`);
       }
+      slots.forEach((other) => {
+        if (!other || other.id === s.id || !slotsOverlap(s, other)) return;
+        const otherNames = new Set(getSlotAllNames(other));
+        getSlotAllNames(s).forEach((n) => {
+          if (!otherNames.has(n)) return;
+          const pairKey = [n, ...[s.id, other.id].sort()].join("|");
+          if (seenPairs.has(pairKey)) return;
+          seenPairs.add(pairKey);
+          alerts.push(`Time overlap on ${s.dayLabel} for ${n}: ${s.start}-${s.end} (${s.title}) vs ${other.start}-${other.end} (${other.title})`);
+        });
+      });
     });
     return alerts;
   }
