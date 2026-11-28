@@ -688,6 +688,18 @@ code {
   background: color-mix(in srgb, var(--warn-bg) 28%, var(--surface));
 }
 
+.slot-row.is-slot-full,
+.slot-row.is-break.is-slot-full {
+  background: color-mix(in srgb, var(--ok-bg) 34%, var(--surface));
+  box-shadow: inset 4px 0 0 var(--ok-text);
+}
+
+.slot-row.has-slot-gap,
+.slot-row.is-break.has-slot-gap {
+  background: color-mix(in srgb, var(--err-bg) 30%, var(--surface));
+  box-shadow: inset 4px 0 0 var(--err-text);
+}
+
 .slot-row.is-dash-row {
   background: color-mix(in srgb, var(--surface-alt) 50%, var(--surface));
 }
@@ -833,21 +845,27 @@ code {
   transition: border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
 }
 
-.lane-dropzone.drag-over {
-  border-style: solid;
-  border-color: var(--accent);
-  background: var(--accent-soft);
-  box-shadow: 0 0 0 2px var(--accent);
-}
-
 .lane-dropzone.is-full {
   border-style: solid;
-  border-color: var(--border);
+  border-color: color-mix(in srgb, var(--ok-text) 32%, var(--border));
+  background: color-mix(in srgb, var(--ok-bg) 28%, var(--surface));
+}
+
+.lane-dropzone.is-full .lane-head .num {
+  color: var(--ok-text);
+  font-weight: 700;
 }
 
 .lane-dropzone.is-locked {
   border-style: solid;
   border-color: var(--border);
+}
+
+.lane-dropzone.drag-over {
+  border-style: solid;
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: 0 0 0 2px var(--accent);
 }
 
 .lane-dropzone.is-syncing {

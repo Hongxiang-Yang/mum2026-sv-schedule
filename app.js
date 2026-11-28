@@ -994,12 +994,20 @@
           rightContentHtml = `<div class="lanes-grid ${colsClass}">${lanesHtml}</div>`;
         }
 
+        const isSlotFull = !isDashRow && reqTot > 0 && assTot === reqTot && dups.size === 0;
+        const hasSlotGap = !isDashRow && (assTot > reqTot || dups.size > 0);
+
         let capBadge = "";
         if (!isDashRow) {
           let capClass = "cap-open";
-          if (assTot === reqTot && dups.size === 0) capClass = "cap-ok";
-          else if (assTot > reqTot || dups.size > 0) capClass = "cap-gap";
-          capBadge = `<span class="cap-pill ${capClass}">${assTot}/${reqTot}</span>`;
+          let capText = `${assTot}/${reqTot}`;
+          if (isSlotFull) {
+            capClass = "cap-ok";
+            capText = `✓ ${assTot}/${reqTot} · Full`;
+          } else if (hasSlotGap) {
+            capClass = "cap-gap";
+          }
+          capBadge = `<span class="cap-pill ${capClass}">${capText}</span>`;
         }
 
         const details = Array.isArray(s.details) ? s.details : [];
@@ -1016,6 +1024,8 @@
           "slot-row",
           isDashRow ? "is-dash-row" : "",
           s.category === "break" ? "is-break" : "",
+          isSlotFull ? "is-slot-full" : "",
+          hasSlotGap ? "has-slot-gap" : "",
           hasDetails ? "has-details" : "",
         ].filter(Boolean).join(" ");
 
