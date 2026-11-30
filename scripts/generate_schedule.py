@@ -29,7 +29,6 @@ ROOT = Path(__file__).resolve().parent.parent
 BADGES_PER_VOLUNTEER = 9
 
 VOLUNTEERS: List[str] = [
-    "Munirah Alfaar",
     "Safya Devautour",
     "Shrawanti Anabattula",
     "Qianyan Zhao",
@@ -394,7 +393,7 @@ def export_json(slots: List[Slot], volunteers: List[str], out_path: Path) -> Non
             "dates": ["2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04"],
         },
         "notes": DEFAULT_NOTES,
-        "volunteers": [{"name": v, "contact": "", "note": ""} for v in volunteers],
+        "volunteers": [{"name": v, "contact": "", "note": "", "quota": BADGES_PER_VOLUNTEER} for v in volunteers],
         "slots": [
             {
                 "id": s.id,
@@ -647,7 +646,7 @@ def main() -> None:
     total_hours = sum(s.total_req * s.duration for s in slots)
     print(
         f"Generated {'prefilled' if args.prefill else 'self-signup (empty)'} board: "
-        f"{len(slots)} time slots, {total_req} total seats ({total_req // len(VOLUNTEERS)} badges x {len(VOLUNTEERS)} SVs), "
+        f"{len(slots)} time slots, {total_req} total seats (default {BADGES_PER_VOLUNTEER} badges x {len(VOLUNTEERS)} SVs), "
         f"{total_hours:.1f}h total ({total_hours / len(VOLUNTEERS):.1f}h avg/SV)."
     )
 

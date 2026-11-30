@@ -290,6 +290,15 @@ code {
   color: var(--text-muted);
 }
 
+.btn-ghost-danger {
+  color: var(--err-text);
+}
+
+.btn-ghost-danger:hover:not(:disabled) {
+  background: var(--err-bg);
+  color: var(--err-text);
+}
+
 .btn-warning {
   background: #d97706;
   border-color: #d97706;

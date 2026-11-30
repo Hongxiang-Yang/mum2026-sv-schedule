@@ -33,7 +33,7 @@
 
         <label class="sr-only" for="quick-sv-select">Jump to volunteer shifts</label>
         <select id="quick-sv-select" class="select-control" aria-label="Jump to volunteer shifts">
-          <option value="">All Volunteers (11)</option>
+          <option value="">All Volunteers</option>
         </select>
 
         <button id="refresh-btn" class="icon-btn" type="button" title="Refresh schedule" aria-label="Refresh schedule">
@@ -157,7 +157,7 @@
         <div class="card-head-row">
           <div>
             <h2>Volunteer Hours Summary</h2>
-            <p class="muted">Live shift count, remaining badges, and hours across all 11 student volunteers.</p>
+            <p class="muted" id="fairness-subtitle">Live shift count, remaining badges, and hours across all active student volunteers.</p>
           </div>
         </div>
         <div class="table-scroll">
@@ -225,6 +225,34 @@
             </div>
           </div>
           <p id="admin-lock-toggle-feedback" class="form-feedback hidden" aria-live="polite" style="margin-top:8px;"></p>
+        </div>
+
+        <!-- Section 0.5: Volunteer Roster & Individual Badge Quotas -->
+        <div class="card table-card">
+          <div class="card-head-row">
+            <div>
+              <h3>Volunteer Badge Quotas &amp; Roster</h3>
+              <p class="muted" id="admin-roster-summary">Set individual shift limits (e.g. &gt;9 for volunteers taking extra shifts) or remove inactive volunteers.</p>
+            </div>
+            <div class="admin-header-actions">
+              <button id="admin-save-quotas-btn" type="button" class="btn btn-primary">Save Quotas</button>
+            </div>
+          </div>
+
+          <div class="table-scroll">
+            <table class="admin-cap-table">
+              <thead>
+                <tr>
+                  <th>Volunteer</th>
+                  <th>Currently Placed</th>
+                  <th>Max Shifts</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody id="admin-roster-tbody"></tbody>
+            </table>
+          </div>
+          <p id="admin-roster-feedback" class="form-feedback" aria-live="polite" style="margin-top:10px;"></p>
         </div>
 
         <!-- Section 1: Slot Headcounts & Task Names Editor -->

@@ -19,59 +19,64 @@
   ],
   "volunteers": [
     {
-      "name": "Munirah Alfaar",
-      "contact": "",
-      "note": ""
-    },
-    {
       "name": "Safya Devautour",
       "contact": "",
-      "note": ""
+      "note": "",
+      "quota": 9
     },
     {
       "name": "Shrawanti Anabattula",
       "contact": "",
-      "note": ""
+      "note": "",
+      "quota": 9
     },
     {
       "name": "Qianyan Zhao",
       "contact": "",
-      "note": ""
+      "note": "",
+      "quota": 9
     },
     {
       "name": "Lisa Reichl",
       "contact": "",
-      "note": ""
+      "note": "",
+      "quota": 9
     },
     {
       "name": "Sofia Glorioso",
       "contact": "",
-      "note": ""
+      "note": "",
+      "quota": 9
     },
     {
       "name": "Alice Benedetti",
       "contact": "",
-      "note": ""
+      "note": "",
+      "quota": 9
     },
     {
       "name": "Luca Hilbrich",
       "contact": "",
-      "note": ""
+      "note": "",
+      "quota": 9
     },
     {
       "name": "James Ross",
       "contact": "",
-      "note": ""
+      "note": "",
+      "quota": 9
     },
     {
       "name": "Juan Olaya",
       "contact": "",
-      "note": ""
+      "note": "",
+      "quota": 9
     },
     {
       "name": "Anya Emmons",
       "contact": "",
-      "note": ""
+      "note": "",
+      "quota": 9
     }
   ],
   "slots": [

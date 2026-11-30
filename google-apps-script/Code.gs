@@ -85,6 +85,12 @@ function doPost(e) {
     } else if (body.action === "update_lane_configs" && Array.isArray(body.laneConfigs)) {
       verifyAdmin_(expectedPasscode, body.adminPasscode);
       updateLaneConfigs_(sheet, configSheet, volunteersSheet, body.laneConfigs);
+    } else if (body.action === "update_volunteer_quotas" && Array.isArray(body.quotas)) {
+      verifyAdmin_(expectedPasscode, body.adminPasscode);
+      updateVolunteerQuotas_(volunteersSheet, configSheet, body.quotas);
+    } else if (body.action === "remove_volunteer" && body.name) {
+      verifyAdmin_(expectedPasscode, body.adminPasscode);
+      mutResult = removeVolunteer_(sheet, volunteersSheet, cleanText_(body.name));
     } else if (body.action === "migrate_wed_mentorship") {
       verifyAdmin_(expectedPasscode, body.adminPasscode);
       migrateWedMentorship_(ss);
@@ -268,13 +274,20 @@ function claimLane_(sheet, cfg, volunteersSheet, slotId, laneId, name) {
     }
   }
 
-  var volCount = readVolunteers_(volunteersSheet).length || 11;
-  var quota = toInt_(cfg.badges_per_volunteer) || Math.ceil(totalSeats / volCount) || 9;
-  if (usedByPerson >= quota) {
+  var vols = readVolunteers_(volunteersSheet);
+  var defaultQuota = toInt_(cfg.badges_per_volunteer) || 9;
+  var personQuota = defaultQuota;
+  for (var vIdx = 0; vIdx < vols.length; vIdx++) {
+    if (vols[vIdx].name === name && vols[vIdx].quota > 0) {
+      personQuota = vols[vIdx].quota;
+      break;
+    }
+  }
+  if (usedByPerson >= personQuota) {
     return {
       ok: false,
       conflict: true,
-      error: name + " has already placed all " + quota + " shift badges. Refreshed."
+      error: name + " has already placed all " + personQuota + " shift badges. Refreshed."
     };
   }
 
@@ -616,9 +629,9 @@ function updateLaneConfigs_(sheet, configSheet, volunteersSheet, laneConfigs) {
     }
   }
 
-  var volCount = readVolunteers_(volunteersSheet).length || 11;
-  var badgesEach = Math.ceil(totalSeats / volCount);
-  if (configSheet) {
+  var volCount = readVolunteers_(volunteersSheet).length || 10;
+  if (configSheet && volCount > 0 && totalSeats % volCount === 0) {
+    var badgesEach = Math.round(totalSeats / volCount);
     var cVals = configSheet.getDataRange().getValues();
     for (var cr = 1; cr < cVals.length; cr++) {
       if (cleanText_(cVals[cr][0]) === "badges_per_volunteer") {
@@ -626,6 +639,92 @@ function updateLaneConfigs_(sheet, configSheet, volunteersSheet, laneConfigs) {
         break;
       }
     }
+  }
+}
+
+function updateVolunteerQuotas_(volunteersSheet, configSheet, quotasList) {
+  if (!volunteersSheet) throw new Error("Missing Volunteers sheet");
+  var values = volunteersSheet.getDataRange().getValues();
+  if (values.length < 2) return;
+
+  var idx = indexHeaders_(values[0]);
+  var nameCol = idx.Volunteer_Name !== undefined ? idx.Volunteer_Name : 0;
+  var quotaCol = idx.Shifts_Quota !== undefined ? idx.Shifts_Quota : 2;
+  var cfg = readConfig_(configSheet);
+  var defaultQuota = toInt_(cfg.badges_per_volunteer) || 9;
+
+  var byName = {};
+  for (var i = 0; i < quotasList.length; i++) {
+    var item = quotasList[i];
+    if (item && item.name) {
+      var q = toInt_(item.quota);
+      if (q >= 1 && q <= 30) {
+        byName[cleanText_(item.name)] = q;
+      }
+    }
+  }
+
+  for (var r = 1; r < values.length; r++) {
+    var vName = cleanText_(values[r][nameCol]);
+    if (byName[vName] !== undefined) {
+      var nextQ = byName[vName];
+      var cell = volunteersSheet.getRange(r + 1, quotaCol + 1);
+      if (nextQ === defaultQuota) {
+        cell.setFormula("=Config!$B$5");
+      } else {
+        cell.setValue(nextQ);
+      }
+    }
+  }
+}
+
+function removeVolunteer_(scheduleSheet, volunteersSheet, name) {
+  if (!name) return { ok: false, error: "Missing volunteer name." };
+  if (!volunteersSheet) throw new Error("Missing Volunteers sheet");
+
+  var sValues = scheduleSheet.getDataRange().getDisplayValues();
+  if (sValues.length >= 2) {
+    var sIdx = indexHeaders_(sValues[0]);
+    var svCols = ["SV_1", "SV_2", "SV_3", "SV_4", "SV_5", "SV_6"];
+    for (var sr = 1; sr < sValues.length; sr++) {
+      var assigned = collectNames_(sValues[sr], sIdx, svCols);
+      if (assigned.indexOf(name) !== -1) {
+        return {
+          ok: false,
+          conflict: true,
+          error: name + " still has assigned shifts in Schedule. Remove their shifts first."
+        };
+      }
+    }
+  }
+
+  var vValues = volunteersSheet.getDataRange().getValues();
+  if (vValues.length < 2) return { ok: true };
+  var vIdx = indexHeaders_(vValues[0]);
+  var nameCol = vIdx.Volunteer_Name !== undefined ? vIdx.Volunteer_Name : 0;
+
+  for (var r = vValues.length - 1; r >= 1; r--) {
+    if (cleanText_(vValues[r][nameCol]) === name) {
+      volunteersSheet.deleteRow(r + 1);
+      return { ok: true };
+    }
+  }
+  return { ok: true };
+}
+
+/**
+ * Optional one-click helper inside Apps Script editor to remove Munirah Alfaar cleanly.
+ */
+function removeMunirahVolunteer() {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var res = removeVolunteer_(ss.getSheetByName("Schedule"), ss.getSheetByName("Volunteers"), "Munirah Alfaar");
+    SpreadsheetApp.flush();
+    return res;
+  } finally {
+    lock.releaseLock();
   }
 }
 
@@ -675,8 +774,12 @@ function buildPayload_(ss) {
       totalSeats += slots[i].lanes[j].req;
     }
   }
-  var volCount = volunteers.length || 11;
-  var badges = toInt_(cfg.badges_per_volunteer) || Math.ceil(totalSeats / volCount);
+  var badges = toInt_(cfg.badges_per_volunteer) || 9;
+  for (var vIdx = 0; vIdx < volunteers.length; vIdx++) {
+    if (!volunteers[vIdx].quota || volunteers[vIdx].quota <= 0) {
+      volunteers[vIdx].quota = badges;
+    }
+  }
 
   var notes = [];
   Object.keys(cfg).sort().forEach(function (k) {
@@ -722,16 +825,19 @@ function readVolunteers_(sheet) {
 
   var idx = indexHeaders_(values[0]);
   var nameCol = idx.Volunteer_Name !== undefined ? idx.Volunteer_Name : 0;
+  var quotaCol = idx.Shifts_Quota !== undefined ? idx.Shifts_Quota : 2;
   var contactCol = idx.Contact_Optional !== undefined ? idx.Contact_Optional : 9;
   var noteCol = idx.Notes !== undefined ? idx.Notes : 10;
 
   for (var r = 1; r < values.length; r++) {
     var name = cleanText_(values[r][nameCol]);
     if (!name) continue;
+    var rawQuota = quotaCol < values[r].length ? toInt_(values[r][quotaCol]) : 0;
     list.push({
       name: name,
       contact: cleanText_(values[r][contactCol]),
-      note: cleanText_(values[r][noteCol])
+      note: cleanText_(values[r][noteCol]),
+      quota: rawQuota > 0 ? rawQuota : 0
     });
   }
   return list;

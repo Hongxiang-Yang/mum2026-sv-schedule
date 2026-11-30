@@ -172,13 +172,14 @@
   }
 
   function getQuotaBadges() {
-    const slots = state.data?.slots || [];
-    const vols = state.data?.volunteers?.length || 11;
-    const totalSeats = slots.reduce((sum, s) => sum + getSlotRequiredTotal(s), 0);
-    if (totalSeats > 0 && vols > 0) {
-      return Math.ceil(totalSeats / vols);
-    }
     return Number(state.data?.conference?.badgesPerVolunteer || 9);
+  }
+
+  function getVolunteerQuota(name) {
+    const fallback = getQuotaBadges();
+    const v = (state.data?.volunteers || []).find((item) => item.name === name);
+    const q = Number(v?.quota || 0);
+    return q > 0 ? q : fallback;
   }
 
   function computeVolunteerStats(data) {
@@ -440,6 +441,92 @@
     }
   }
 
+  async function syncVolunteerQuotasToServer(quotas) {
+    const apiUrl = getApiUrl();
+    if (!apiUrl) {
+      (state.data?.volunteers || []).forEach((v) => {
+        const hit = quotas.find((q) => q.name === v.name);
+        if (hit) v.quota = hit.quota;
+      });
+      renderAll();
+      return true;
+    }
+
+    state.adminSyncingCount += 1;
+    renderSyncStatus();
+    try {
+      const json = await postApiAction({
+        action: "update_volunteer_quotas",
+        adminPasscode: getAdminPasscode(),
+        quotas,
+      });
+      if (json && json.ok && Array.isArray(json.slots)) {
+        state.sourceMode = "live";
+        state.lastSyncedAt = new Date();
+        applyServerSnapshotWithQueue(json);
+        return true;
+      }
+      if (json && json.error === "Unsupported action") {
+        showToast("Please update & redeploy Code.gs (New version) in Google Apps Script to save custom quotas.");
+      } else if (json && json.error) {
+        showToast(`Sync error: ${json.error}`);
+      }
+      return false;
+    } catch (err) {
+      console.warn("Failed to sync volunteer quotas:", err);
+      state.sourceMode = "error";
+      renderSyncStatus();
+      return false;
+    } finally {
+      state.adminSyncingCount = Math.max(0, state.adminSyncingCount - 1);
+      renderAll({ fromSync: true });
+    }
+  }
+
+  async function removeVolunteerFromRoster(name) {
+    if (!name || !state.data) return false;
+    const apiUrl = getApiUrl();
+    if (!apiUrl) {
+      state.data.volunteers = (state.data.volunteers || []).filter((v) => v.name !== name);
+      if (state.selectedSV === name) state.selectedSV = "";
+      populateVolunteerSelects();
+      renderAll();
+      return true;
+    }
+
+    state.adminSyncingCount += 1;
+    renderSyncStatus();
+    try {
+      const json = await postApiAction({
+        action: "remove_volunteer",
+        adminPasscode: getAdminPasscode(),
+        name,
+      });
+      if (json && json.ok && Array.isArray(json.slots)) {
+        state.sourceMode = "live";
+        state.lastSyncedAt = new Date();
+        if (state.selectedSV === name) state.selectedSV = "";
+        applyServerSnapshotWithQueue(json);
+        populateVolunteerSelects();
+        return true;
+      }
+      if (json && json.error === "Unsupported action") {
+        showToast("Please update & redeploy Code.gs (New version) OR delete their row in Google Sheets → Volunteers.");
+      } else if (json && json.error) {
+        showToast(json.error);
+      }
+      return false;
+    } catch (err) {
+      console.warn("Failed to remove volunteer:", err);
+      state.sourceMode = "error";
+      renderSyncStatus();
+      return false;
+    } finally {
+      state.adminSyncingCount = Math.max(0, state.adminSyncingCount - 1);
+      renderAll({ fromSync: true });
+    }
+  }
+
   async function setScheduleLock(nextLocked) {
     const apiUrl = getApiUrl();
     if (!apiUrl) {
@@ -592,12 +679,12 @@
     if (fromSlotId === slotId && fromLaneId === laneId) return;
 
     const isMove = Boolean(fromSlotId && fromLaneId);
+    const personQuota = getVolunteerQuota(name);
     if (!isMove) {
       const stats = computeVolunteerStats(state.data);
       const person = stats.find((v) => v.name === name);
-      const quota = getQuotaBadges();
-      if (person && person.count >= quota) {
-        showToast(`${name} has already used all ${quota} shift badges.`);
+      if (person && person.count >= personQuota) {
+        showToast(`${name} has already used all ${personQuota} shift badges.`);
         return;
       }
     }
@@ -635,9 +722,8 @@
     lane.assigned = targetList;
 
     const updatedStats = computeVolunteerStats(state.data).find((v) => v.name === name);
-    const quota = getQuotaBadges();
-    if (updatedStats && updatedStats.count === quota && !isMove) {
-      showToast(`${name}: all ${quota} shifts placed (${formatHours(updatedStats.total)})!`);
+    if (updatedStats && updatedStats.count === personQuota && !isMove) {
+      showToast(`${name}: all ${personQuota} shifts placed (${formatHours(updatedStats.total)})!`);
     } else {
       showToast(`${name} placed in ${lane.label} (${slot.start}–${slot.end})`);
     }
@@ -685,12 +771,11 @@
   // Backend-only helpers (no public buttons)
   function autoFillRemainingIntoQuickResponse() {
     if (!state.data) return 0;
-    const quota = getQuotaBadges();
     const stats = computeVolunteerStats(state.data);
     const remainingMap = {};
     const hoursMap = {};
     stats.forEach((v) => {
-      remainingMap[v.name] = Math.max(0, quota - v.count);
+      remainingMap[v.name] = Math.max(0, getVolunteerQuota(v.name) - v.count);
       hoursMap[v.name] = v.total;
     });
 
@@ -836,10 +921,11 @@
     const poolCard = document.getElementById("pool-drop-zone");
     const lockPill = document.getElementById("pool-lock-pill");
     const hintEl = document.getElementById("pool-hint");
-    const quota = getQuotaBadges();
+    const defaultQuota = getQuotaBadges();
     const stats = computeVolunteerStats(state.data);
     const locked = isScheduleLocked();
     const canDrag = isDragAllowed();
+    const hasCustomQuotas = stats.some((v) => getVolunteerQuota(v.name) !== defaultQuota);
 
     if (poolCard) poolCard.classList.toggle("is-locked", locked);
     if (lockPill) lockPill.classList.toggle("hidden", !locked);
@@ -848,12 +934,15 @@
       hintEl.textContent = "Bidding is currently locked by organizers (view-only mode).";
     } else if (state.sourceMode === "loading") {
       hintEl.textContent = "Checking live shift availability and lock status…";
+    } else if (hasCustomQuotas) {
+      hintEl.innerHTML = `Drag your name badge from here into any open task slot below. Default limit is <strong>${defaultQuota}</strong> shift badges (extra shifts enabled where approved).`;
     } else {
-      hintEl.innerHTML = `Drag your name badge from here into any open task slot below. Everyone starts with <strong>${quota}</strong> equal shift badges.`;
+      hintEl.innerHTML = `Drag your name badge from here into any open task slot below. Everyone starts with <strong>${defaultQuota}</strong> shift badges.`;
     }
 
     poolEl.innerHTML = stats.map((v) => {
-      const remaining = Math.max(0, quota - v.count);
+      const personQuota = getVolunteerQuota(v.name);
+      const remaining = Math.max(0, personQuota - v.count);
       const isExhausted = remaining === 0;
       const draggable = canDrag && !isExhausted;
       const cls = [
@@ -861,9 +950,9 @@
         isExhausted ? "exhausted" : "",
       ].filter(Boolean).join(" ");
 
-      let titleText = `Drag ${v.name} onto a shift below (${remaining} left)`;
+      let titleText = `Drag ${v.name} onto a shift below (${remaining} left · max ${personQuota})`;
       if (locked) titleText = "Schedule is locked by organizers";
-      else if (isExhausted) titleText = `${v.name}: all ${quota} badges placed`;
+      else if (isExhausted) titleText = `${v.name}: all ${personQuota} badges placed`;
       else if (state.sourceMode === "loading") titleText = "Connecting to Google Sheets…";
 
       return `
@@ -1070,7 +1159,6 @@
 
   function renderMyShiftsTab() {
     const stats = computeVolunteerStats(state.data);
-    const quota = getQuotaBadges();
     const chipContainer = document.getElementById("sv-chip-selector");
     const titleEl = document.getElementById("my-shifts-title");
     const subEl = document.getElementById("my-shifts-subtitle");
@@ -1084,12 +1172,14 @@
       subEl.textContent = "Select your name to view your assigned shifts and download a calendar file (.ics).";
       chipContainer.classList.remove("hidden");
       chipContainer.innerHTML = stats
-        .map((s) => `<button type="button" class="sv-select-btn" data-select-sv="${esc(s.name)}">${esc(s.name)} (${s.count}/${quota} · ${formatHours(s.total)})</button>`)
+        .map((s) => `<button type="button" class="sv-select-btn" data-select-sv="${esc(s.name)}">${esc(s.name)} (${s.count}/${getVolunteerQuota(s.name)} · ${formatHours(s.total)})</button>`)
         .join("");
       icsBtn.disabled = true;
       content.innerHTML = `<div class="card" style="padding:24px;text-align:center;color:var(--text-muted)">Select your name above to see all your shifts across Dec 1–4.</div>`;
       return;
     }
+
+    const quota = getVolunteerQuota(person.name);
 
     // Selected: display ONLY the volunteer's name and the Download .ics button
     titleEl.textContent = person.name;
@@ -1213,8 +1303,11 @@
 
   function renderFairnessTab() {
     const stats = computeVolunteerStats(state.data);
-    const quota = getQuotaBadges();
     const alerts = updateAuditBadge() || [];
+    const subEl = document.getElementById("fairness-subtitle");
+    if (subEl) {
+      subEl.textContent = `Live shift count, remaining badges, and hours across ${stats.length} active student volunteers.`;
+    }
 
     const alertsBox = document.getElementById("audit-alerts-box");
     if (alerts.length > 0) {
@@ -1230,11 +1323,12 @@
       .slice()
       .sort((a, b) => b.total - a.total || a.name.localeCompare(b.name))
       .map((s) => {
-        const rem = Math.max(0, quota - s.count);
+        const q = getVolunteerQuota(s.name);
+        const rem = Math.max(0, q - s.count);
         return `
           <tr>
             <td><strong><button type="button" class="btn-ghost" style="height:auto;padding:0;font-weight:600;color:var(--text);" data-jump-sv="${esc(s.name)}">${esc(s.name)}</button></strong></td>
-            <td>${s.count} / ${quota}</td>
+            <td>${s.count} / ${q}</td>
             <td><span class="cap-pill ${rem === 0 ? "cap-ok" : "cap-open"}">${rem === 0 ? "Done" : `${rem} left`}</span></td>
             <td><strong>${formatHours(s.total)}</strong></td>
             <td>${s.byDay["2026-12-01"]}h</td>
@@ -1285,7 +1379,24 @@
     btnEl.disabled = isSyncing();
   }
 
-  function renderAdminTab(skipTableRebuild = false) {
+  function updateAdminRosterSummaryFromInputs() {
+    const sumEl = document.getElementById("admin-roster-summary");
+    if (!sumEl || !state.data) return;
+    const inputs = document.querySelectorAll('#admin-roster-tbody input[data-vol-quota]');
+    let quotaSum = 0;
+    inputs.forEach((inp) => {
+      quotaSum += Number(inp.value || 0);
+    });
+    const totalSeats = (state.data.slots || []).reduce((sum, s) => sum + getSlotRequiredTotal(s), 0);
+    const openLeft = totalSeats - quotaSum;
+    sumEl.textContent = openLeft > 0
+      ? `${inputs.length} active volunteers · Total badge limit: ${quotaSum} / ${totalSeats} open seats (${openLeft} seat${openLeft === 1 ? "" : "s"} left unfilled unless raised)`
+      : `${inputs.length} active volunteers · Total badge limit: ${quotaSum} / ${totalSeats} open seats`;
+  }
+
+  function renderAdminTab(opts = {}) {
+    const skipCapTable = typeof opts === "boolean" ? opts : Boolean(opts.skipCapTable);
+    const skipRosterTable = typeof opts === "boolean" ? false : Boolean(opts.skipRosterTable);
     const lockCard = document.getElementById("admin-lock-card");
     const consoleEl = document.getElementById("admin-console");
     if (!state.adminUnlocked) {
@@ -1298,7 +1409,36 @@
     consoleEl.classList.remove("hidden");
     renderAdminLockControl();
 
-    if (!skipTableRebuild) {
+    if (!skipRosterTable) {
+      const rosterTbody = document.getElementById("admin-roster-tbody");
+      if (rosterTbody) {
+        const stats = computeVolunteerStats(state.data);
+        rosterTbody.innerHTML = stats.map((v) => {
+          const q = getVolunteerQuota(v.name);
+          const canRemove = v.count === 0;
+          return `
+            <tr data-admin-vol="${esc(v.name)}">
+              <td><strong>${esc(v.name)}</strong></td>
+              <td class="num">${v.count} shifts · ${formatHours(v.total)}</td>
+              <td>
+                <input class="lane-req-input" type="number" min="1" max="25" data-vol-quota="${esc(v.name)}" value="${q}" />
+              </td>
+              <td>
+                <button type="button"
+                        class="btn btn-ghost btn-sm btn-ghost-danger"
+                        data-remove-roster="${esc(v.name)}"
+                        ${canRemove ? "" : 'disabled title="Remove their assigned shifts first"'}>
+                  Remove
+                </button>
+              </td>
+            </tr>
+          `;
+        }).join("");
+        updateAdminRosterSummaryFromInputs();
+      }
+    }
+
+    if (!skipCapTable) {
       const tbody = document.getElementById("admin-cap-tbody");
       const slots = state.data?.slots || [];
       const rowsHtml = [];
@@ -1371,8 +1511,9 @@
     } else if (state.activeView === "fairness") {
       renderFairnessTab();
     } else if (state.activeView === "admin") {
-      const editingAdminTable = opts.fromSync && Boolean(document.querySelector("#admin-cap-tbody:focus-within"));
-      renderAdminTab(editingAdminTable);
+      const editingCapTable = opts.fromSync && Boolean(document.querySelector("#admin-cap-tbody:focus-within"));
+      const editingRosterTable = opts.fromSync && Boolean(document.querySelector("#admin-roster-tbody:focus-within"));
+      renderAdminTab({ skipCapTable: editingCapTable, skipRosterTable: editingRosterTable });
     }
   }
 
@@ -1576,6 +1717,40 @@
       }
     });
 
+    const rosterTbody = document.getElementById("admin-roster-tbody");
+    if (rosterTbody) {
+      rosterTbody.addEventListener("input", () => {
+        updateAdminRosterSummaryFromInputs();
+      });
+    }
+
+    const saveQuotasBtn = document.getElementById("admin-save-quotas-btn");
+    if (saveQuotasBtn) {
+      saveQuotasBtn.addEventListener("click", async () => {
+        const inputs = document.querySelectorAll('#admin-roster-tbody input[data-vol-quota]');
+        const quotas = [];
+        inputs.forEach((inp) => {
+          const name = inp.dataset.volQuota;
+          const q = Math.max(1, Math.min(25, Number(inp.value || 9)));
+          quotas.push({ name, quota: q });
+          const v = (state.data?.volunteers || []).find((item) => item.name === name);
+          if (v) v.quota = q;
+        });
+
+        saveQuotasBtn.disabled = true;
+        const ok = await syncVolunteerQuotasToServer(quotas);
+        saveQuotasBtn.disabled = false;
+        const fb = document.getElementById("admin-roster-feedback");
+        if (fb) {
+          fb.textContent = ok
+            ? "Volunteer shift limits saved! Extra badges are now draggable on the board."
+            : "Could not save quotas to Google Sheets. Check Apps Script deployment.";
+          fb.style.color = ok ? "var(--ok-text)" : "var(--err-text)";
+        }
+        if (ok) showToast("Volunteer badge quotas updated.");
+      });
+    }
+
     document.getElementById("admin-cap-tbody").addEventListener("input", () => {
       updateAdminQuotaSummaryFromInputs();
     });
@@ -1636,6 +1811,24 @@
           const orig = copyBtn.textContent;
           copyBtn.textContent = "Copied!";
           setTimeout(() => { copyBtn.textContent = orig; }, 1400);
+        });
+        return;
+      }
+
+      const rosterRemoveBtn = e.target.closest("[data-remove-roster]");
+      if (rosterRemoveBtn && !rosterRemoveBtn.disabled) {
+        const volName = rosterRemoveBtn.dataset.removeRoster;
+        if (!window.confirm(`Remove ${volName} from the volunteer pool?`)) return;
+        rosterRemoveBtn.disabled = true;
+        removeVolunteerFromRoster(volName).then((ok) => {
+          const fb = document.getElementById("admin-roster-feedback");
+          if (ok) {
+            showToast(`${volName} removed from volunteer pool.`);
+            if (fb) {
+              fb.textContent = `${volName} removed cleanly.`;
+              fb.style.color = "var(--ok-text)";
+            }
+          }
         });
       }
     });
